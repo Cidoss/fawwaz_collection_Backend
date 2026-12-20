@@ -7,7 +7,7 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Min, MinLength, } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, Max, IsString, Matches, Min, MinLength, } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { PRODUCT_GROUPS, PRODUCT_STATUSES, } from '../entities/product.entity.js';
 const trimString = ({ value }) => typeof value === 'string' ? value.trim() : value;
@@ -16,7 +16,9 @@ export class CreateProductDto {
     group;
     motifSubtitle;
     price;
+    costPrice;
     stock;
+    lowStockThreshold;
     isRecommended;
     status;
     image;
@@ -46,13 +48,28 @@ __decorate([
 __decorate([
     IsInt({ message: 'Harga harus berupa bilangan bulat.' }),
     Min(50000, { message: 'Harga minimal Rp 50.000.' }),
+    Max(100000000, { message: 'Harga maksimal Rp 100.000.000.' }),
     __metadata("design:type", Number)
 ], CreateProductDto.prototype, "price", void 0);
 __decorate([
+    IsOptional(),
+    IsInt({ message: 'Harga modal harus berupa bilangan bulat.' }),
+    Min(0, { message: 'Harga modal tidak boleh negatif.' }),
+    __metadata("design:type", Object)
+], CreateProductDto.prototype, "costPrice", void 0);
+__decorate([
+    IsOptional(),
     IsInt({ message: 'Stok harus berupa bilangan bulat.' }),
     Min(0, { message: 'Stok tidak boleh negatif.' }),
+    Max(100000, { message: 'Stok maksimal 100.000.' }),
     __metadata("design:type", Number)
 ], CreateProductDto.prototype, "stock", void 0);
+__decorate([
+    IsOptional(),
+    IsInt({ message: 'Batas stok menipis harus berupa bilangan bulat.' }),
+    Min(0, { message: 'Batas stok menipis tidak boleh negatif.' }),
+    __metadata("design:type", Number)
+], CreateProductDto.prototype, "lowStockThreshold", void 0);
 __decorate([
     IsOptional(),
     IsBoolean({ message: 'isRecommended harus berupa boolean.' }),

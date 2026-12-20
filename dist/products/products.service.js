@@ -4,160 +4,358 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
     else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
     return c > 3 && r && Object.defineProperty(target, key, r), r;
 };
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
 import { BadRequestException, ConflictException, Injectable, NotFoundException, } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { PRODUCT_SIZES, } from './entities/product.entity.js';
-import { INITIAL_PRODUCTS_SEED } from './products.seed.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StockMovementsService } from '../stock-movements/stock-movements.service.js';
+import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_PRODUCT_STOCK, MAX_RECOMMENDED_PRODUCTS, PRODUCT_SIZES, } from './entities/product.entity.js';
+const withSizes = { sizeStocks: true };
+const emptySizeRows = () => PRODUCT_SIZES.map((size) => ({ size, quantity: 0 }));
 let ProductsService = class ProductsService {
-    products = INITIAL_PRODUCTS_SEED.map((item) => ({
-        ...item,
-        skuStock: { ...item.skuStock },
-    }));
-    normalizeKey(group, name) {
-        return `${group.trim().toLowerCase()}::${name.trim().toLowerCase()}`;
+    prisma;
+    stockMovements;
+    constructor(prisma, stockMovements) {
+        this.prisma = prisma;
+        this.stockMovements = stockMovements;
+    }
+    toProduct(row) {
+        const { sizeStocks, ...fields } = row;
+        const skuStock = PRODUCT_SIZES.reduce((acc, size) => {
+            acc[size] = sizeStocks.find((s) => s.size === size)?.quantity ?? 0;
+            return acc;
+        }, {});
+        return { ...fields, skuStock };
     }
     sumSkuStock(skuStock) {
-        return PRODUCT_SIZES.reduce((total, size) => total + (skuStock[size] ?? 0), 0);
+        return PRODUCT_SIZES.reduce((total, size) => total + skuStock[size], 0);
     }
-    create(createProductDto) {
-        const newKey = this.normalizeKey(createProductDto.group, createProductDto.name);
-        const isDuplicate = this.products.some((p) => this.normalizeKey(p.group, p.name) === newKey);
-        if (isDuplicate) {
-            throw new ConflictException(`Produk "${createProductDto.name}" pada grup "${createProductDto.group}" sudah ada.`);
+    async findRow(id, db = this.prisma) {
+        const row = await db.product.findUnique({
+            where: { id },
+            include: withSizes,
+        });
+        if (!row) {
+            throw new NotFoundException('Produk tidak ditemukan.');
         }
-        const now = new Date().toISOString();
-        const product = {
-            id: randomUUID(),
-            name: createProductDto.name.trim(),
-            group: createProductDto.group,
-            motifSubtitle: createProductDto.motifSubtitle.trim(),
-            price: createProductDto.price,
-            stock: createProductDto.stock,
-            isRecommended: createProductDto.isRecommended ?? false,
-            status: createProductDto.status ?? 'PUBLISHED',
-            image: createProductDto.image.trim(),
-            modelImage: createProductDto.modelImage?.trim() || createProductDto.image.trim(),
-            shortTitle: createProductDto.shortTitle?.trim() || createProductDto.group,
-            groupSubtitle: createProductDto.groupSubtitle?.trim() || '',
-            materialMeta: createProductDto.materialMeta?.trim() || '',
-            description: createProductDto.description?.trim() || '',
-            skuStock: { S: 0, M: 0, L: 0, XL: 0, XXL: 0 },
-            unallocated: createProductDto.stock,
-            lowStockThreshold: 3,
-            createdAt: now,
-            updatedAt: now,
-        };
-        this.products.push(product);
-        return product;
+        return row;
     }
-    findAll(status) {
-        if (status) {
-            return this.products.filter((p) => p.status === status);
+    async assertUniqueName(db, group, name, excludeId) {
+        const duplicate = await db.product.findFirst({
+            where: {
+                group,
+                name: { equals: name, mode: 'insensitive' },
+                id: excludeId ? { not: excludeId } : undefined,
+            },
+            select: { id: true },
+        });
+        if (duplicate) {
+            throw new ConflictException(`Produk "${name}" pada grup "${group}" sudah ada.`);
         }
-        return [...this.products];
     }
-    findOne(id) {
-        const product = this.products.find((p) => p.id === id);
-        if (!product) {
-            throw new NotFoundException(`Produk tidak ditemukan.`);
+    async assertRecommendationLimit(db, candidate) {
+        if (!candidate.isRecommended || candidate.status !== 'PUBLISHED')
+            return;
+        const others = await db.product.count({
+            where: {
+                isRecommended: true,
+                status: 'PUBLISHED',
+                id: candidate.id ? { not: candidate.id } : undefined,
+            },
+        });
+        if (others >= MAX_RECOMMENDED_PRODUCTS) {
+            throw new ConflictException(`Produk rekomendasi yang terbit sudah ${MAX_RECOMMENDED_PRODUCTS}. Lepas label rekomendasi produk lain terlebih dahulu.`);
         }
-        return product;
     }
-    update(id, updateProductDto) {
-        if (Object.keys(updateProductDto).length === 0) {
+    mergeLines(lines) {
+        const map = new Map();
+        for (const line of lines) {
+            const key = `${line.variantId}::${line.size}`;
+            const existing = map.get(key);
+            if (existing) {
+                existing.quantity += line.quantity;
+            }
+            else {
+                map.set(key, { ...line });
+            }
+        }
+        return [...map.values()];
+    }
+    async create(dto) {
+        const stock = dto.stock ?? DEFAULT_PRODUCT_STOCK;
+        const isRecommended = dto.isRecommended ?? false;
+        const status = dto.status ?? 'PUBLISHED';
+        const image = dto.image.trim();
+        const row = await this.prisma.$transaction(async (tx) => {
+            await this.assertUniqueName(tx, dto.group, dto.name);
+            await this.assertRecommendationLimit(tx, { isRecommended, status });
+            return tx.product.create({
+                data: {
+                    name: dto.name.trim(),
+                    group: dto.group,
+                    motifSubtitle: dto.motifSubtitle.trim(),
+                    price: dto.price,
+                    costPrice: dto.costPrice ?? null,
+                    stock,
+                    unallocated: stock,
+                    lowStockThreshold: dto.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+                    isRecommended,
+                    status,
+                    image,
+                    modelImage: dto.modelImage?.trim() || image,
+                    shortTitle: dto.shortTitle?.trim() || dto.group,
+                    groupSubtitle: dto.groupSubtitle?.trim() || '',
+                    materialMeta: dto.materialMeta?.trim() || '',
+                    description: dto.description?.trim() || '',
+                    sizeStocks: { create: emptySizeRows() },
+                },
+                include: withSizes,
+            });
+        });
+        return this.toProduct(row);
+    }
+    async findAll(status) {
+        const rows = await this.prisma.product.findMany({
+            where: { status },
+            include: withSizes,
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+        return rows.map((row) => this.toProduct(row));
+    }
+    async findOne(id) {
+        return this.toProduct(await this.findRow(id));
+    }
+    async update(id, dto) {
+        if (Object.keys(dto).length === 0) {
             throw new BadRequestException('Minimal satu field harus dikirim untuk memperbarui produk.');
         }
-        const index = this.products.findIndex((p) => p.id === id);
-        if (index === -1) {
-            throw new NotFoundException(`Produk tidak ditemukan.`);
-        }
-        const current = this.products[index];
-        const nextGroup = updateProductDto.group ?? current.group;
-        const nextName = updateProductDto.name !== undefined ? updateProductDto.name.trim() : current.name;
-        const candidateKey = this.normalizeKey(nextGroup, nextName);
-        const isDuplicate = this.products.some((p) => p.id !== id && this.normalizeKey(p.group, p.name) === candidateKey);
-        if (isDuplicate) {
-            throw new ConflictException(`Produk "${nextName}" pada grup "${nextGroup}" sudah digunakan produk lain.`);
-        }
-        const allocatedTotal = this.sumSkuStock(current.skuStock);
-        const nextStock = updateProductDto.stock ?? current.stock;
-        if (nextStock < allocatedTotal) {
-            throw new ConflictException(`Stok total (${nextStock}) tidak boleh lebih kecil dari stok ukuran yang sudah teralokasi (${allocatedTotal}).`);
-        }
-        const updated = {
-            ...current,
-            name: nextName,
-            group: nextGroup,
-            motifSubtitle: updateProductDto.motifSubtitle !== undefined
-                ? updateProductDto.motifSubtitle.trim()
-                : current.motifSubtitle,
-            price: updateProductDto.price ?? current.price,
-            stock: nextStock,
-            unallocated: nextStock - allocatedTotal,
-            isRecommended: updateProductDto.isRecommended ?? current.isRecommended,
-            status: updateProductDto.status ?? current.status,
-            image: updateProductDto.image !== undefined ? updateProductDto.image.trim() : current.image,
-            modelImage: updateProductDto.modelImage !== undefined
-                ? updateProductDto.modelImage.trim()
-                : current.modelImage,
-            shortTitle: updateProductDto.shortTitle !== undefined
-                ? updateProductDto.shortTitle.trim()
-                : current.shortTitle,
-            groupSubtitle: updateProductDto.groupSubtitle !== undefined
-                ? updateProductDto.groupSubtitle.trim()
-                : current.groupSubtitle,
-            materialMeta: updateProductDto.materialMeta !== undefined
-                ? updateProductDto.materialMeta.trim()
-                : current.materialMeta,
-            description: updateProductDto.description !== undefined
-                ? updateProductDto.description.trim()
-                : current.description,
-            updatedAt: new Date().toISOString(),
-        };
-        this.products[index] = updated;
-        return updated;
+        const row = await this.prisma.$transaction(async (tx) => {
+            const current = this.toProduct(await this.findRow(id, tx));
+            const nextGroup = dto.group ?? current.group;
+            const nextName = dto.name !== undefined ? dto.name.trim() : current.name;
+            await this.assertUniqueName(tx, nextGroup, nextName, id);
+            const allocatedTotal = this.sumSkuStock(current.skuStock);
+            const nextStock = dto.stock ?? current.stock;
+            if (nextStock < allocatedTotal) {
+                throw new ConflictException(`Stok total (${nextStock}) tidak boleh lebih kecil dari stok ukuran yang sudah teralokasi (${allocatedTotal}).`);
+            }
+            await this.assertRecommendationLimit(tx, {
+                id,
+                isRecommended: dto.isRecommended ?? current.isRecommended,
+                status: dto.status ?? current.status,
+            });
+            return tx.product.update({
+                where: { id },
+                data: {
+                    name: nextName,
+                    group: nextGroup,
+                    motifSubtitle: dto.motifSubtitle?.trim(),
+                    price: dto.price,
+                    costPrice: dto.costPrice,
+                    stock: nextStock,
+                    unallocated: nextStock - allocatedTotal,
+                    isRecommended: dto.isRecommended,
+                    status: dto.status,
+                    image: dto.image?.trim(),
+                    modelImage: dto.modelImage?.trim(),
+                    shortTitle: dto.shortTitle?.trim(),
+                    groupSubtitle: dto.groupSubtitle?.trim(),
+                    materialMeta: dto.materialMeta?.trim(),
+                    description: dto.description?.trim(),
+                    lowStockThreshold: dto.lowStockThreshold,
+                },
+                include: withSizes,
+            });
+        });
+        return this.toProduct(row);
     }
-    remove(id) {
-        const index = this.products.findIndex((p) => p.id === id);
-        if (index === -1) {
-            throw new NotFoundException(`Produk tidak ditemukan.`);
+    async remove(id) {
+        const { count } = await this.prisma.product.deleteMany({ where: { id } });
+        if (count === 0) {
+            throw new NotFoundException('Produk tidak ditemukan.');
         }
-        const [removed] = this.products.splice(index, 1);
-        return { id: removed.id };
+        return { id };
     }
-    allocateStock(id, dto) {
-        const index = this.products.findIndex((p) => p.id === id);
-        if (index === -1) {
-            throw new NotFoundException(`Produk tidak ditemukan.`);
-        }
+    async allocateStock(id, dto) {
         const allocations = dto.allocations ?? {};
         const totalRequested = PRODUCT_SIZES.reduce((sum, size) => sum + (allocations[size] ?? 0), 0);
         if (totalRequested <= 0) {
             throw new BadRequestException('Minimal satu ukuran harus memiliki jumlah alokasi lebih dari 0.');
         }
-        const current = this.products[index];
-        if (totalRequested > current.unallocated) {
-            throw new ConflictException(`Total alokasi (${totalRequested}) melebihi sisa stok yang belum teralokasi (${current.unallocated}).`);
-        }
-        const nextSkuStock = { ...current.skuStock };
-        for (const size of PRODUCT_SIZES) {
-            const addQty = allocations[size] ?? 0;
-            if (addQty > 0) {
-                nextSkuStock[size] += addQty;
+        const row = await this.prisma.$transaction(async (tx) => {
+            const current = await this.findRow(id, tx);
+            const { count } = await tx.product.updateMany({
+                where: { id, unallocated: { gte: totalRequested } },
+                data: { unallocated: { decrement: totalRequested } },
+            });
+            if (count === 0) {
+                throw new ConflictException(`Total alokasi (${totalRequested}) melebihi sisa stok yang belum teralokasi (${current.unallocated}).`);
             }
+            for (const size of PRODUCT_SIZES) {
+                const addQty = allocations[size] ?? 0;
+                if (addQty <= 0)
+                    continue;
+                const updated = await tx.productSizeStock.upsert({
+                    where: { productId_size: { productId: id, size } },
+                    create: { productId: id, size, quantity: addQty },
+                    update: { quantity: { increment: addQty } },
+                });
+                await this.stockMovements.record(tx, {
+                    variantId: id,
+                    size,
+                    beforeQty: updated.quantity - addQty,
+                    afterQty: updated.quantity,
+                    reason: 'ALOKASI_AWAL',
+                });
+            }
+            return this.findRow(id, tx);
+        });
+        return this.toProduct(row);
+    }
+    async reserveStock(tx, lines, context) {
+        const reserved = new Map();
+        for (const line of this.mergeLines(lines)) {
+            const product = await tx.product.findUnique({
+                where: { id: line.variantId },
+                select: { name: true, status: true },
+            });
+            if (!product) {
+                throw new NotFoundException(`Produk ${line.variantId} tidak ditemukan.`);
+            }
+            if (product.status !== 'PUBLISHED') {
+                throw new ConflictException(`Produk "${product.name}" sedang tidak dijual.`);
+            }
+            const { count } = await tx.productSizeStock.updateMany({
+                where: {
+                    productId: line.variantId,
+                    size: line.size,
+                    quantity: { gte: line.quantity },
+                },
+                data: { quantity: { decrement: line.quantity } },
+            });
+            if (count === 0) {
+                const sizeRow = await tx.productSizeStock.findUnique({
+                    where: {
+                        productId_size: { productId: line.variantId, size: line.size },
+                    },
+                });
+                throw new ConflictException(`Stok "${product.name}" ukuran ${line.size} hanya tersisa ${sizeRow?.quantity ?? 0}.`);
+            }
+            await tx.product.update({
+                where: { id: line.variantId },
+                data: { stock: { decrement: line.quantity } },
+            });
+            const after = await tx.productSizeStock.findUniqueOrThrow({
+                where: {
+                    productId_size: { productId: line.variantId, size: line.size },
+                },
+            });
+            await this.stockMovements.record(tx, {
+                variantId: line.variantId,
+                size: line.size,
+                beforeQty: after.quantity + line.quantity,
+                afterQty: after.quantity,
+                reason: context.reason,
+                reference: context.reference,
+            });
+            reserved.set(line.variantId, this.toProduct(await this.findRow(line.variantId, tx)));
         }
-        const updated = {
-            ...current,
-            skuStock: nextSkuStock,
-            unallocated: current.unallocated - totalRequested,
-            updatedAt: new Date().toISOString(),
+        return [...reserved.values()];
+    }
+    async releaseStock(tx, lines, context) {
+        for (const line of this.mergeLines(lines)) {
+            const { count } = await tx.productSizeStock.updateMany({
+                where: { productId: line.variantId, size: line.size },
+                data: { quantity: { increment: line.quantity } },
+            });
+            if (count === 0)
+                continue;
+            await tx.product.update({
+                where: { id: line.variantId },
+                data: { stock: { increment: line.quantity } },
+            });
+            const after = await tx.productSizeStock.findUniqueOrThrow({
+                where: {
+                    productId_size: { productId: line.variantId, size: line.size },
+                },
+            });
+            await this.stockMovements.record(tx, {
+                variantId: line.variantId,
+                size: line.size,
+                beforeQty: after.quantity - line.quantity,
+                afterQty: after.quantity,
+                reason: context.reason,
+                reference: context.reference,
+            });
+        }
+    }
+    async findRelated(id, limit = 4) {
+        const product = await this.findRow(id);
+        const base = {
+            status: 'PUBLISHED',
+            id: { not: product.id },
         };
-        this.products[index] = updated;
-        return updated;
+        const orderBy = [{ createdAt: 'asc' }, { id: 'asc' }];
+        const sameGroup = await this.prisma.product.findMany({
+            where: { ...base, group: product.group },
+            include: withSizes,
+            orderBy,
+            take: limit,
+        });
+        const otherGroups = sameGroup.length < limit
+            ? await this.prisma.product.findMany({
+                where: { ...base, group: { not: product.group } },
+                include: withSizes,
+                orderBy,
+                take: limit - sameGroup.length,
+            })
+            : [];
+        return [...sameGroup, ...otherGroups].map((row) => this.toProduct(row));
+    }
+    async getStats() {
+        const [byStatus, totals, recommendedPublished, lowStock] = await Promise.all([
+            this.prisma.product.groupBy({
+                by: ['status'],
+                _count: { _all: true },
+            }),
+            this.prisma.product.aggregate({
+                _count: { _all: true },
+                _sum: { stock: true, unallocated: true },
+            }),
+            this.prisma.product.count({
+                where: { isRecommended: true, status: 'PUBLISHED' },
+            }),
+            this.prisma.$queryRaw `
+        SELECT p."id" AS "variantId", p."name", s."size", s."quantity", p."lowStockThreshold" AS "threshold"
+        FROM "product_size_stocks" s
+        JOIN "products" p ON p."id" = s."productId"
+        WHERE p."status" = 'PUBLISHED'
+          AND s."quantity" > 0
+          AND s."quantity" <= p."lowStockThreshold"
+        ORDER BY s."quantity" ASC, p."name" ASC
+        LIMIT ${50}
+      `,
+        ]);
+        const statusCount = Object.fromEntries(['PUBLISHED', 'DRAFT', 'HIDDEN', 'ARCHIVED'].map((s) => [s, 0]));
+        for (const row of byStatus) {
+            statusCount[row.status] = row._count._all;
+        }
+        return {
+            totalProducts: totals._count._all,
+            byStatus: statusCount,
+            totalStock: totals._sum.stock ?? 0,
+            totalUnallocated: totals._sum.unallocated ?? 0,
+            recommendedPublished,
+            maxRecommended: MAX_RECOMMENDED_PRODUCTS,
+            lowStock,
+        };
     }
 };
 ProductsService = __decorate([
-    Injectable()
+    Injectable(),
+    __metadata("design:paramtypes", [PrismaService,
+        StockMovementsService])
 ], ProductsService);
 export { ProductsService };
 //# sourceMappingURL=products.service.js.map

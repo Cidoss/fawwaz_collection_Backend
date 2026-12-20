@@ -2,15 +2,19 @@ export declare const PRODUCT_GROUPS: readonly ["Blus Batik Doby Ritsleting Belak
 export type ProductGroup = (typeof PRODUCT_GROUPS)[number];
 export declare const PRODUCT_STATUSES: readonly ["PUBLISHED", "DRAFT", "HIDDEN", "ARCHIVED"];
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+export declare const DEFAULT_PRODUCT_STOCK = 10;
+export declare const DEFAULT_LOW_STOCK_THRESHOLD = 3;
+export declare const MAX_RECOMMENDED_PRODUCTS = 5;
 export declare const PRODUCT_SIZES: readonly ["S", "M", "L", "XL", "XXL"];
 export type ProductSize = (typeof PRODUCT_SIZES)[number];
 export type SkuStock = Record<ProductSize, number>;
 export declare class Product {
     id: string;
     name: string;
-    group: ProductGroup;
+    group: string;
     motifSubtitle: string;
     price: number;
+    costPrice: number | null;
     stock: number;
     isRecommended: boolean;
     status: ProductStatus;
@@ -23,6 +27,6 @@ export declare class Product {
     skuStock: SkuStock;
     unallocated: number;
     lowStockThreshold: number;
-    createdAt: string;
-    updatedAt: string;
+    createdAt: Date;
+    updatedAt: Date;
 }

@@ -4,215 +4,489 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StockMovementsService } from '../stock-movements/stock-movements.service.js';
 import {
+  Prisma,
+  type StockMovementReason,
+} from '../generated/prisma/client.js';
+import {
+  DEFAULT_LOW_STOCK_THRESHOLD,
+  DEFAULT_PRODUCT_STOCK,
+  MAX_RECOMMENDED_PRODUCTS,
   PRODUCT_SIZES,
   type Product,
+  type ProductSize,
   type ProductStatus,
   type SkuStock,
 } from './entities/product.entity.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AllocateStockDto } from './dto/allocate-stock.dto.js';
-import { INITIAL_PRODUCTS_SEED } from './products.seed.js';
+
+/** Satu baris permintaan stok (dipakai modul Orders). */
+export interface StockLine {
+  variantId: string;
+  size: ProductSize;
+  quantity: number;
+}
+
+/** Konteks pencatatan riwayat stok saat pesanan dibuat/dibatalkan. */
+export interface StockContext {
+  reason: StockMovementReason;
+  reference: string;
+}
+
+/** Selalu ikut mengambil stok per ukuran agar bisa disusun menjadi `skuStock`. */
+const withSizes = { sizeStocks: true } satisfies Prisma.ProductInclude;
+type ProductRow = Prisma.ProductGetPayload<{ include: typeof withSizes }>;
+
+/** Isi awal stok per ukuran untuk produk baru. */
+const emptySizeRows = () =>
+  PRODUCT_SIZES.map((size) => ({ size, quantity: 0 }));
 
 @Injectable()
 export class ProductsService {
-  // Penyimpanan sementara di memori (diinisialisasi ulang saat server restart)
-  private products: Product[] = INITIAL_PRODUCTS_SEED.map((item) => ({
-    ...item,
-    skuStock: { ...item.skuStock },
-  }));
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly stockMovements: StockMovementsService,
+  ) {}
 
-  private normalizeKey(group: string, name: string): string {
-    return `${group.trim().toLowerCase()}::${name.trim().toLowerCase()}`;
+  /** Mengubah baris database menjadi bentuk produk yang dipakai frontend. */
+  private toProduct(row: ProductRow): Product {
+    const { sizeStocks, ...fields } = row;
+    const skuStock = PRODUCT_SIZES.reduce((acc, size) => {
+      acc[size] = sizeStocks.find((s) => s.size === size)?.quantity ?? 0;
+      return acc;
+    }, {} as SkuStock);
+    return { ...fields, skuStock };
   }
 
   private sumSkuStock(skuStock: SkuStock): number {
-    return PRODUCT_SIZES.reduce((total, size) => total + (skuStock[size] ?? 0), 0);
+    return PRODUCT_SIZES.reduce((total, size) => total + skuStock[size], 0);
   }
 
-  create(createProductDto: CreateProductDto): Product {
-    const newKey = this.normalizeKey(createProductDto.group, createProductDto.name);
-    const isDuplicate = this.products.some(
-      (p) => this.normalizeKey(p.group, p.name) === newKey,
-    );
+  private async findRow(
+    id: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<ProductRow> {
+    const row = await db.product.findUnique({
+      where: { id },
+      include: withSizes,
+    });
+    if (!row) {
+      throw new NotFoundException('Produk tidak ditemukan.');
+    }
+    return row;
+  }
 
-    if (isDuplicate) {
+  /** Nama produk tidak boleh kembar dalam satu grup (tidak membedakan huruf besar/kecil). */
+  private async assertUniqueName(
+    db: Prisma.TransactionClient,
+    group: string,
+    name: string,
+    excludeId?: string,
+  ) {
+    const duplicate = await db.product.findFirst({
+      where: {
+        group,
+        name: { equals: name, mode: 'insensitive' },
+        id: excludeId ? { not: excludeId } : undefined,
+      },
+      select: { id: true },
+    });
+    if (duplicate) {
       throw new ConflictException(
-        `Produk "${createProductDto.name}" pada grup "${createProductDto.group}" sudah ada.`,
+        `Produk "${name}" pada grup "${group}" sudah ada.`,
+      );
+    }
+  }
+
+  /** Maksimal 5 produk PUBLISHED yang berlabel rekomendasi ("Pilihan Toko"). */
+  private async assertRecommendationLimit(
+    db: Prisma.TransactionClient,
+    candidate: { id?: string; isRecommended: boolean; status: ProductStatus },
+  ) {
+    if (!candidate.isRecommended || candidate.status !== 'PUBLISHED') return;
+    const others = await db.product.count({
+      where: {
+        isRecommended: true,
+        status: 'PUBLISHED',
+        id: candidate.id ? { not: candidate.id } : undefined,
+      },
+    });
+    if (others >= MAX_RECOMMENDED_PRODUCTS) {
+      throw new ConflictException(
+        `Produk rekomendasi yang terbit sudah ${MAX_RECOMMENDED_PRODUCTS}. Lepas label rekomendasi produk lain terlebih dahulu.`,
+      );
+    }
+  }
+
+  /** Menggabungkan baris dengan varian + ukuran yang sama. */
+  private mergeLines(lines: StockLine[]): StockLine[] {
+    const map = new Map<string, StockLine>();
+    for (const line of lines) {
+      const key = `${line.variantId}::${line.size}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.quantity += line.quantity;
+      } else {
+        map.set(key, { ...line });
+      }
+    }
+    return [...map.values()];
+  }
+
+  async create(dto: CreateProductDto): Promise<Product> {
+    const stock = dto.stock ?? DEFAULT_PRODUCT_STOCK;
+    const isRecommended = dto.isRecommended ?? false;
+    const status = dto.status ?? 'PUBLISHED';
+    const image = dto.image.trim();
+
+    const row = await this.prisma.$transaction(async (tx) => {
+      await this.assertUniqueName(tx, dto.group, dto.name);
+      await this.assertRecommendationLimit(tx, { isRecommended, status });
+
+      return tx.product.create({
+        data: {
+          name: dto.name.trim(),
+          group: dto.group,
+          motifSubtitle: dto.motifSubtitle.trim(),
+          price: dto.price,
+          costPrice: dto.costPrice ?? null,
+          stock,
+          unallocated: stock,
+          lowStockThreshold:
+            dto.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
+          isRecommended,
+          status,
+          image,
+          modelImage: dto.modelImage?.trim() || image,
+          shortTitle: dto.shortTitle?.trim() || dto.group,
+          groupSubtitle: dto.groupSubtitle?.trim() || '',
+          materialMeta: dto.materialMeta?.trim() || '',
+          description: dto.description?.trim() || '',
+          sizeStocks: { create: emptySizeRows() },
+        },
+        include: withSizes,
+      });
+    });
+    return this.toProduct(row);
+  }
+
+  async findAll(status?: ProductStatus): Promise<Product[]> {
+    const rows = await this.prisma.product.findMany({
+      where: { status },
+      include: withSizes,
+      // Urutan sama dengan katalog frontend (data awal dibuat berurutan)
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => this.toProduct(row));
+  }
+
+  async findOne(id: string): Promise<Product> {
+    return this.toProduct(await this.findRow(id));
+  }
+
+  async update(id: string, dto: UpdateProductDto): Promise<Product> {
+    if (Object.keys(dto).length === 0) {
+      throw new BadRequestException(
+        'Minimal satu field harus dikirim untuk memperbarui produk.',
       );
     }
 
-    const now = new Date().toISOString();
-    const product: Product = {
-      id: randomUUID(),
-      name: createProductDto.name.trim(),
-      group: createProductDto.group,
-      motifSubtitle: createProductDto.motifSubtitle.trim(),
-      price: createProductDto.price,
-      stock: createProductDto.stock,
-      isRecommended: createProductDto.isRecommended ?? false,
-      status: createProductDto.status ?? 'PUBLISHED',
-      image: createProductDto.image.trim(),
-      modelImage: createProductDto.modelImage?.trim() || createProductDto.image.trim(),
-      shortTitle: createProductDto.shortTitle?.trim() || createProductDto.group,
-      groupSubtitle: createProductDto.groupSubtitle?.trim() || '',
-      materialMeta: createProductDto.materialMeta?.trim() || '',
-      description: createProductDto.description?.trim() || '',
-      skuStock: { S: 0, M: 0, L: 0, XL: 0, XXL: 0 },
-      unallocated: createProductDto.stock,
-      lowStockThreshold: 3,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const row = await this.prisma.$transaction(async (tx) => {
+      const current = this.toProduct(await this.findRow(id, tx));
 
-    this.products.push(product);
-    return product;
+      const nextGroup = dto.group ?? current.group;
+      const nextName = dto.name !== undefined ? dto.name.trim() : current.name;
+      await this.assertUniqueName(tx, nextGroup, nextName, id);
+
+      const allocatedTotal = this.sumSkuStock(current.skuStock);
+      const nextStock = dto.stock ?? current.stock;
+      if (nextStock < allocatedTotal) {
+        throw new ConflictException(
+          `Stok total (${nextStock}) tidak boleh lebih kecil dari stok ukuran yang sudah teralokasi (${allocatedTotal}).`,
+        );
+      }
+
+      await this.assertRecommendationLimit(tx, {
+        id,
+        isRecommended: dto.isRecommended ?? current.isRecommended,
+        status: dto.status ?? current.status,
+      });
+
+      return tx.product.update({
+        where: { id },
+        data: {
+          name: nextName,
+          group: nextGroup,
+          motifSubtitle: dto.motifSubtitle?.trim(),
+          price: dto.price,
+          costPrice: dto.costPrice,
+          stock: nextStock,
+          unallocated: nextStock - allocatedTotal,
+          isRecommended: dto.isRecommended,
+          status: dto.status,
+          image: dto.image?.trim(),
+          modelImage: dto.modelImage?.trim(),
+          shortTitle: dto.shortTitle?.trim(),
+          groupSubtitle: dto.groupSubtitle?.trim(),
+          materialMeta: dto.materialMeta?.trim(),
+          description: dto.description?.trim(),
+          lowStockThreshold: dto.lowStockThreshold,
+        },
+        include: withSizes,
+      });
+    });
+    return this.toProduct(row);
   }
 
-  findAll(status?: ProductStatus): Product[] {
-    if (status) {
-      return this.products.filter((p) => p.status === status);
+  async remove(id: string): Promise<{ id: string }> {
+    // Stok per ukuran ikut terhapus (onDelete: Cascade).
+    // Pesanan lama tetap utuh karena menyimpan salinan nama & harga.
+    const { count } = await this.prisma.product.deleteMany({ where: { id } });
+    if (count === 0) {
+      throw new NotFoundException('Produk tidak ditemukan.');
     }
-    return [...this.products];
+    return { id };
   }
 
-  findOne(id: string): Product {
-    const product = this.products.find((p) => p.id === id);
-    if (!product) {
-      throw new NotFoundException(`Produk tidak ditemukan.`);
-    }
-    return product;
-  }
 
-  update(id: string, updateProductDto: UpdateProductDto): Product {
-    if (Object.keys(updateProductDto).length === 0) {
-      throw new BadRequestException('Minimal satu field harus dikirim untuk memperbarui produk.');
-    }
-
-    const index = this.products.findIndex((p) => p.id === id);
-    if (index === -1) {
-      throw new NotFoundException(`Produk tidak ditemukan.`);
-    }
-
-    const current = this.products[index];
-    const nextGroup = updateProductDto.group ?? current.group;
-    const nextName =
-      updateProductDto.name !== undefined ? updateProductDto.name.trim() : current.name;
-
-    const candidateKey = this.normalizeKey(nextGroup, nextName);
-    const isDuplicate = this.products.some(
-      (p) => p.id !== id && this.normalizeKey(p.group, p.name) === candidateKey,
-    );
-
-    if (isDuplicate) {
-      throw new ConflictException(
-        `Produk "${nextName}" pada grup "${nextGroup}" sudah digunakan produk lain.`,
-      );
-    }
-
-    const allocatedTotal = this.sumSkuStock(current.skuStock);
-    const nextStock = updateProductDto.stock ?? current.stock;
-    if (nextStock < allocatedTotal) {
-      throw new ConflictException(
-        `Stok total (${nextStock}) tidak boleh lebih kecil dari stok ukuran yang sudah teralokasi (${allocatedTotal}).`,
-      );
-    }
-
-    const updated: Product = {
-      ...current,
-      name: nextName,
-      group: nextGroup,
-      motifSubtitle:
-        updateProductDto.motifSubtitle !== undefined
-          ? updateProductDto.motifSubtitle.trim()
-          : current.motifSubtitle,
-      price: updateProductDto.price ?? current.price,
-      stock: nextStock,
-      unallocated: nextStock - allocatedTotal,
-      isRecommended: updateProductDto.isRecommended ?? current.isRecommended,
-      status: updateProductDto.status ?? current.status,
-      image:
-        updateProductDto.image !== undefined ? updateProductDto.image.trim() : current.image,
-      modelImage:
-        updateProductDto.modelImage !== undefined
-          ? updateProductDto.modelImage.trim()
-          : current.modelImage,
-      shortTitle:
-        updateProductDto.shortTitle !== undefined
-          ? updateProductDto.shortTitle.trim()
-          : current.shortTitle,
-      groupSubtitle:
-        updateProductDto.groupSubtitle !== undefined
-          ? updateProductDto.groupSubtitle.trim()
-          : current.groupSubtitle,
-      materialMeta:
-        updateProductDto.materialMeta !== undefined
-          ? updateProductDto.materialMeta.trim()
-          : current.materialMeta,
-      description:
-        updateProductDto.description !== undefined
-          ? updateProductDto.description.trim()
-          : current.description,
-      updatedAt: new Date().toISOString(),
-    };
-
-    this.products[index] = updated;
-    return updated;
-  }
-
-  remove(id: string): { id: string } {
-    const index = this.products.findIndex((p) => p.id === id);
-    if (index === -1) {
-      throw new NotFoundException(`Produk tidak ditemukan.`);
-    }
-
-    const [removed] = this.products.splice(index, 1);
-    return { id: removed.id };
-  }
-
-  allocateStock(id: string, dto: AllocateStockDto): Product {
-    const index = this.products.findIndex((p) => p.id === id);
-    if (index === -1) {
-      throw new NotFoundException(`Produk tidak ditemukan.`);
-    }
-
+  async allocateStock(id: string, dto: AllocateStockDto): Promise<Product> {
     const allocations = dto.allocations ?? {};
     const totalRequested = PRODUCT_SIZES.reduce(
       (sum, size) => sum + (allocations[size] ?? 0),
       0,
     );
-
     if (totalRequested <= 0) {
       throw new BadRequestException(
         'Minimal satu ukuran harus memiliki jumlah alokasi lebih dari 0.',
       );
     }
 
-    const current = this.products[index];
-    if (totalRequested > current.unallocated) {
-      throw new ConflictException(
-        `Total alokasi (${totalRequested}) melebihi sisa stok yang belum teralokasi (${current.unallocated}).`,
+    const row = await this.prisma.$transaction(async (tx) => {
+      const current = await this.findRow(id, tx);
+
+      // Aman walau dua admin mengalokasikan bersamaan.
+      const { count } = await tx.product.updateMany({
+        where: { id, unallocated: { gte: totalRequested } },
+        data: { unallocated: { decrement: totalRequested } },
+      });
+      if (count === 0) {
+        throw new ConflictException(
+          `Total alokasi (${totalRequested}) melebihi sisa stok yang belum teralokasi (${current.unallocated}).`,
+        );
+      }
+
+      for (const size of PRODUCT_SIZES) {
+        const addQty = allocations[size] ?? 0;
+        if (addQty <= 0) continue;
+        const updated = await tx.productSizeStock.upsert({
+          where: { productId_size: { productId: id, size } },
+          create: { productId: id, size, quantity: addQty },
+          update: { quantity: { increment: addQty } },
+        });
+        await this.stockMovements.record(tx, {
+          variantId: id,
+          size,
+          beforeQty: updated.quantity - addQty,
+          afterQty: updated.quantity,
+          reason: 'ALOKASI_AWAL',
+        });
+      }
+
+      return this.findRow(id, tx);
+    });
+    return this.toProduct(row);
+  }
+
+  
+  async reserveStock(
+    tx: Prisma.TransactionClient,
+    lines: StockLine[],
+    context: StockContext,
+  ): Promise<Product[]> {
+    const reserved = new Map<string, Product>();
+
+    for (const line of this.mergeLines(lines)) {
+      const product = await tx.product.findUnique({
+        where: { id: line.variantId },
+        select: { name: true, status: true },
+      });
+      if (!product) {
+        throw new NotFoundException(
+          `Produk ${line.variantId} tidak ditemukan.`,
+        );
+      }
+      if (product.status !== 'PUBLISHED') {
+        throw new ConflictException(
+          `Produk "${product.name}" sedang tidak dijual.`,
+        );
+      }
+
+      const { count } = await tx.productSizeStock.updateMany({
+        where: {
+          productId: line.variantId,
+          size: line.size,
+          quantity: { gte: line.quantity },
+        },
+        data: { quantity: { decrement: line.quantity } },
+      });
+      if (count === 0) {
+        const sizeRow = await tx.productSizeStock.findUnique({
+          where: {
+            productId_size: { productId: line.variantId, size: line.size },
+          },
+        });
+        throw new ConflictException(
+          `Stok "${product.name}" ukuran ${line.size} hanya tersisa ${sizeRow?.quantity ?? 0}.`,
+        );
+      }
+
+      await tx.product.update({
+        where: { id: line.variantId },
+        data: { stock: { decrement: line.quantity } },
+      });
+
+      const after = await tx.productSizeStock.findUniqueOrThrow({
+        where: {
+          productId_size: { productId: line.variantId, size: line.size },
+        },
+      });
+      await this.stockMovements.record(tx, {
+        variantId: line.variantId,
+        size: line.size,
+        beforeQty: after.quantity + line.quantity,
+        afterQty: after.quantity,
+        reason: context.reason,
+        reference: context.reference,
+      });
+
+      reserved.set(
+        line.variantId,
+        this.toProduct(await this.findRow(line.variantId, tx)),
       );
     }
+    return [...reserved.values()];
+  }
 
-    const nextSkuStock: SkuStock = { ...current.skuStock };
-    for (const size of PRODUCT_SIZES) {
-      const addQty = allocations[size] ?? 0;
-      if (addQty > 0) {
-        nextSkuStock[size] += addQty;
-      }
+  /** Mengembalikan stok per ukuran (misalnya saat pesanan dibatalkan). */
+  async releaseStock(
+    tx: Prisma.TransactionClient,
+    lines: StockLine[],
+    context: StockContext,
+  ): Promise<void> {
+    for (const line of this.mergeLines(lines)) {
+      const { count } = await tx.productSizeStock.updateMany({
+        where: { productId: line.variantId, size: line.size },
+        data: { quantity: { increment: line.quantity } },
+      });
+      // Produk yang sudah dihapus tidak perlu dikembalikan stoknya
+      if (count === 0) continue;
+
+      await tx.product.update({
+        where: { id: line.variantId },
+        data: { stock: { increment: line.quantity } },
+      });
+      const after = await tx.productSizeStock.findUniqueOrThrow({
+        where: {
+          productId_size: { productId: line.variantId, size: line.size },
+        },
+      });
+      await this.stockMovements.record(tx, {
+        variantId: line.variantId,
+        size: line.size,
+        beforeQty: after.quantity - line.quantity,
+        afterQty: after.quantity,
+        reason: context.reason,
+        reference: context.reference,
+      });
+    }
+  }
+
+
+  /**
+   * Produk terkait untuk halaman detail: grup yang sama didahulukan,
+   * lalu grup lain. Hanya produk PUBLISHED.
+   */
+  async findRelated(id: string, limit = 4): Promise<Product[]> {
+    const product = await this.findRow(id);
+    const base = {
+      status: 'PUBLISHED' as const,
+      id: { not: product.id },
+    };
+    const orderBy = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
+
+    const sameGroup = await this.prisma.product.findMany({
+      where: { ...base, group: product.group },
+      include: withSizes,
+      orderBy,
+      take: limit,
+    });
+    const otherGroups =
+      sameGroup.length < limit
+        ? await this.prisma.product.findMany({
+            where: { ...base, group: { not: product.group } },
+            include: withSizes,
+            orderBy,
+            take: limit - sameGroup.length,
+          })
+        : [];
+
+    return [...sameGroup, ...otherGroups].map((row) => this.toProduct(row));
+  }
+
+  async getStats() {
+    const [byStatus, totals, recommendedPublished, lowStock] =
+      await Promise.all([
+        this.prisma.product.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+        }),
+        this.prisma.product.aggregate({
+          _count: { _all: true },
+          _sum: { stock: true, unallocated: true },
+        }),
+        this.prisma.product.count({
+          where: { isRecommended: true, status: 'PUBLISHED' },
+        }),
+
+        this.prisma.$queryRaw<
+          {
+            variantId: string;
+            name: string;
+            size: ProductSize;
+            quantity: number;
+            threshold: number;
+          }[]
+        >`
+        SELECT p."id" AS "variantId", p."name", s."size", s."quantity", p."lowStockThreshold" AS "threshold"
+        FROM "product_size_stocks" s
+        JOIN "products" p ON p."id" = s."productId"
+        WHERE p."status" = 'PUBLISHED'
+          AND s."quantity" > 0
+          AND s."quantity" <= p."lowStockThreshold"
+        ORDER BY s."quantity" ASC, p."name" ASC
+        LIMIT ${50}
+      `,
+      ]);
+
+    const statusCount = Object.fromEntries(
+      ['PUBLISHED', 'DRAFT', 'HIDDEN', 'ARCHIVED'].map((s) => [s, 0]),
+    ) as Record<ProductStatus, number>;
+    for (const row of byStatus) {
+      statusCount[row.status] = row._count._all;
     }
 
-    const updated: Product = {
-      ...current,
-      skuStock: nextSkuStock,
-      unallocated: current.unallocated - totalRequested,
-      updatedAt: new Date().toISOString(),
+    return {
+      totalProducts: totals._count._all,
+      byStatus: statusCount,
+      totalStock: totals._sum.stock ?? 0,
+      totalUnallocated: totals._sum.unallocated ?? 0,
+      recommendedPublished,
+      maxRecommended: MAX_RECOMMENDED_PRODUCTS,
+      lowStock,
     };
-
-    this.products[index] = updated;
-    return updated;
   }
 }
