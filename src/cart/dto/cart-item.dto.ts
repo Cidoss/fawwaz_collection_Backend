@@ -4,7 +4,6 @@ import {
   type ProductSize,
 } from '../../products/entities/product.entity.js';
 
-/** Sama dengan bentuk cartLines di frontend: { variantId, size, quantity }. */
 export class AddCartItemDto {
   @IsString()
   @MinLength(1, { message: 'variantId wajib diisi.' })
@@ -21,10 +20,7 @@ export class AddCartItemDto {
   quantity: number;
 }
 
-/**
- * quantity 0 = hapus baris (sama dengan perilaku tombol − di frontend).
- * Sengaja tidak mewarisi AddCartItemDto: aturan @Min(1) induk akan ikut terbawa.
- */
+// quantity 0 = hapus. sengaja gak extends AddCartItemDto biar @Min(1) gak kebawa
 export class UpdateCartItemDto {
   @IsString()
   @MinLength(1, { message: 'variantId wajib diisi.' })

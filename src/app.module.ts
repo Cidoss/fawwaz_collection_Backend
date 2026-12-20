@@ -15,8 +15,7 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
 
 @Module({
   imports: [
-    // Rate limiting umum: 120 request per menit per IP.
-    // Endpoint login/registrasi punya batas lebih ketat (lihat AuthController).
+    // batas umum 120 request/menit, login & register lebih ketat
     ThrottlerModule.forRoot({
       throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
       errorMessage:
@@ -34,7 +33,7 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
   controllers: [AppController],
   providers: [
     AppService,
-    // Urutan penting: rate limit dicek dulu, baru token JWT
+    // rate limit dulu, baru cek token
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],

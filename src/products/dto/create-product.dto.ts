@@ -45,7 +45,7 @@ export class CreateProductDto {
   @Min(0, { message: 'Harga modal tidak boleh negatif.' })
   costPrice?: number | null;
 
-  /** Opsional, default 10 (form tambah produk di frontend tidak mengirim stok). */
+  /** opsional, default 10 */
   @IsOptional()
   @IsInt({ message: 'Stok harus berupa bilangan bulat.' })
   @Min(0, { message: 'Stok tidak boleh negatif.' })

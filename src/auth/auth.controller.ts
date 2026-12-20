@@ -14,7 +14,7 @@ import { Public } from './decorators/public.decorator.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import { type AuthUser } from './auth.types.js';
 
-/** Batas percobaan dibaca saat request masuk, agar bisa diatur lewat .env. */
+// limit bisa diatur dari .env
 const loginLimit = () => Number(process.env.LOGIN_RATE_LIMIT || 5);
 const registerLimit = () => Number(process.env.REGISTER_RATE_LIMIT || 10);
 const ONE_MINUTE = 60_000;
@@ -24,7 +24,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
-  // Rate limiting: maksimal 10 registrasi per menit per alamat IP
+  // maks 10 register per menit
   @Throttle({ default: { limit: registerLimit, ttl: ONE_MINUTE } })
   @Post('register') // POST /auth/register
   register(@Body() dto: RegisterDto) {
@@ -32,7 +32,7 @@ export class AuthController {
   }
 
   @Public()
-  // Rate limiting: maksimal 5 percobaan login per menit per alamat IP → lebih dari itu 429
+  // maks 5 login per menit, lebih dari itu 429
   @Throttle({ default: { limit: loginLimit, ttl: ONE_MINUTE } })
   @Post('login') // POST /auth/login
   @HttpCode(HttpStatus.OK)
@@ -40,7 +40,7 @@ export class AuthController {
     return this.authService.login(dto);
   }
 
-  @Get('me') // GET /auth/me (endpoint privat: wajib Authorization: Bearer <token>)
+  @Get('me') // GET /auth/me (harus bawa token)
   me(@CurrentUser() user: AuthUser) {
     return this.authService.me(user.sub);
   }

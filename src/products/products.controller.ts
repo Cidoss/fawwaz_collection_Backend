@@ -29,16 +29,12 @@ const PRODUCT_STATUS_ENUM = Object.fromEntries(
   PRODUCT_STATUSES.map((s) => [s, s]),
 );
 
-/**
- * Controller hanya menerima request lalu meneruskan ke ProductsService.
- * Hak akses: lihat katalog = publik; kelola produk = staf (OWNER/ADMIN);
- * hapus produk & harga modal = khusus OWNER.
- */
+// katalog publik, kelola produk staf, hapus & harga modal khusus OWNER
 @Controller('products')
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
-  /** Harga modal hanya boleh diisi/diubah oleh OWNER. */
+  /** harga modal cuma boleh diisi OWNER */
   private assertCostPriceAccess(user: AuthUser, costPrice: unknown) {
     if (costPrice !== undefined && user.role !== 'OWNER') {
       throw new ForbiddenException(
@@ -59,7 +55,7 @@ export class ProductsController {
   }
 
   @Public()
-  @Get() // GET /products — tamu: hanya PUBLISHED; staf: semua (bisa ?status=)
+  @Get() // GET /products (tamu cuma lihat PUBLISHED)
   findAll(
     @Query('status', new ParseEnumPipe(PRODUCT_STATUS_ENUM, { optional: true }))
     status: ProductStatus | undefined,
@@ -68,7 +64,7 @@ export class ProductsController {
     return this.productsService.findVisible(user?.role, status);
   }
 
-  // Harus di atas ':id' agar "stats" tidak dianggap sebagai id produk
+  // taruh di atas ':id', kalau gak 'stats' kebaca sebagai id
   @Get('stats') // GET /products/stats (staf)
   @Roles('OWNER', 'ADMIN')
   getStats() {
@@ -85,7 +81,7 @@ export class ProductsController {
   @Get(':id/related') // GET /products/blus-parang-sogan/related?limit=4
   findRelated(
     @Param('id') id: string,
-    // DefaultValuePipe tidak dipakai: ia mengganti NaN ("abc") dengan default, bukan menolaknya
+    // pakai ParseIntPipe biar 'abc' ditolak, bukan diganti default
     @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
   ) {
     const size = limit ?? 4;

@@ -26,31 +26,30 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AllocateStockDto } from './dto/allocate-stock.dto.js';
 
-/** Satu baris permintaan stok . */
+/** satu baris permintaan stok */
 export interface StockLine {
   variantId: string;
   size: ProductSize;
   quantity: number;
 }
 
-/** Konteks pencatatan riwayat stok saat pesanan dibuat/dibatalkan. */
 export interface StockContext {
   reason: StockMovementReason;
   reference: string;
-  /** Nama pengguna yang memicu perubahan stok . */
+  /** nama user yang ngubah stok */
   actorName?: string;
 }
 
-/** Produk yang dikirim ke client. costPrice hanya terlihat oleh OWNER. */
+/** costPrice cuma kelihatan buat OWNER */
 export type ProductView = Omit<Product, 'costPrice'> & {
   costPrice?: number | null;
 };
 
-/** Selalu ikut mengambil stok per ukuran agar bisa disusun menjadi `skuStock`. */
+/** sekalian ambil stok per ukuran */
 const withSizes = { sizeStocks: true } satisfies Prisma.ProductInclude;
 type ProductRow = Prisma.ProductGetPayload<{ include: typeof withSizes }>;
 
-/** Isi awal stok per ukuran untuk produk baru. */
+/** stok awal per ukuran buat produk baru */
 const emptySizeRows = () =>
   PRODUCT_SIZES.map((size) => ({ size, quantity: 0 }));
 
@@ -61,11 +60,7 @@ export class ProductsService {
     private readonly stockMovements: StockMovementsService,
   ) {}
 
-  // ---------------------------------------------------------------------------
-  // Helper
-  // ---------------------------------------------------------------------------
-
-  /** Mengubah baris database menjadi bentuk produk yang dipakai frontend. */
+  /** ubah data database ke bentuk produk yang dipakai frontend */
   private toProduct(row: ProductRow): Product {
     const { sizeStocks, ...fields } = row;
     const skuStock = PRODUCT_SIZES.reduce((acc, size) => {
@@ -93,7 +88,7 @@ export class ProductsService {
     return row;
   }
 
-  /** Nama produk tidak boleh kembar dalam satu grup (tidak membedakan huruf besar/kecil). */
+  /** nama produk gak boleh kembar dalam satu grup */
   private async assertUniqueName(
     db: Prisma.TransactionClient,
     group: string,
@@ -115,7 +110,7 @@ export class ProductsService {
     }
   }
 
-  /** Maksimal 5 produk PUBLISHED yang berlabel rekomendasi ("Pilihan Toko"). */
+  /** maks 5 produk rekomendasi */
   private async assertRecommendationLimit(
     db: Prisma.TransactionClient,
     candidate: { id?: string; isRecommended: boolean; status: ProductStatus },
@@ -135,7 +130,7 @@ export class ProductsService {
     }
   }
 
-  /** Menggabungkan baris dengan varian + ukuran yang sama. */
+  /** gabungin baris dengan varian + ukuran yang sama */
   private mergeLines(lines: StockLine[]): StockLine[] {
     const map = new Map<string, StockLine>();
     for (const line of lines) {
@@ -150,18 +145,14 @@ export class ProductsService {
     return [...map.values()];
   }
 
-  // ---------------------------------------------------------------------------
-  // Hak akses tampilan
-  // ---------------------------------------------------------------------------
-
-  /** Menyembunyikan harga modal dari semua role selain OWNER. */
+  /** sembunyiin harga modal selain OWNER */
   toView(product: Product, role?: UserRole): ProductView {
     if (role === 'OWNER') return product;
     const { costPrice: _hidden, ...rest } = product;
     return rest;
   }
 
-  /** Tamu & pelanggan hanya melihat produk PUBLISHED; staf melihat semua status. */
+  /** tamu & pelanggan cuma lihat PUBLISHED */
   async findVisible(
     role?: UserRole,
     status?: ProductStatus,
@@ -177,10 +168,6 @@ export class ProductsService {
     }
     return this.toView(product, role);
   }
-
-  // ---------------------------------------------------------------------------
-  // CRUD
-  // ---------------------------------------------------------------------------
 
   async create(dto: CreateProductDto): Promise<Product> {
     const stock = dto.stock ?? DEFAULT_PRODUCT_STOCK;
@@ -223,7 +210,6 @@ export class ProductsService {
     const rows = await this.prisma.product.findMany({
       where: { status },
       include: withSizes,
-      // Urutan sama dengan katalog frontend (data awal dibuat berurutan)
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => this.toProduct(row));
@@ -288,18 +274,13 @@ export class ProductsService {
   }
 
   async remove(id: string): Promise<{ id: string }> {
-    // Stok per ukuran ikut terhapus (onDelete: Cascade).
-    // Pesanan lama tetap utuh karena menyimpan salinan nama & harga.
+    // stok ikut kehapus, pesanan lama aman karena nyimpen salinan nama & harga
     const { count } = await this.prisma.product.deleteMany({ where: { id } });
     if (count === 0) {
       throw new NotFoundException('Produk tidak ditemukan.');
     }
     return { id };
   }
-
-  // ---------------------------------------------------------------------------
-  // Stok
-  // ---------------------------------------------------------------------------
 
   async allocateStock(
     id: string,
@@ -320,8 +301,7 @@ export class ProductsService {
     const row = await this.prisma.$transaction(async (tx) => {
       const current = await this.findRow(id, tx);
 
-      // Update bersyarat: hanya berhasil bila sisa stok masih cukup.
-      // Aman walau dua admin mengalokasikan bersamaan.
+      // update bersyarat: cuma jalan kalau stok masih cukup
       const { count } = await tx.product.updateMany({
         where: { id, unallocated: { gte: totalRequested } },
         data: { unallocated: { decrement: totalRequested } },
@@ -355,7 +335,7 @@ export class ProductsService {
     return this.toProduct(row);
   }
 
-  
+  /** kurangi stok per ukuran, pakai update bersyarat jadi stok gak bisa minus */
   async reserveStock(
     tx: Prisma.TransactionClient,
     lines: StockLine[],
@@ -426,7 +406,7 @@ export class ProductsService {
     return [...reserved.values()];
   }
 
-  /** Mengembalikan stok per ukuran (misalnya saat pesanan dibatalkan). */
+  /** balikin stok, misal pesanan dibatalkan */
   async releaseStock(
     tx: Prisma.TransactionClient,
     lines: StockLine[],
@@ -437,7 +417,7 @@ export class ProductsService {
         where: { productId: line.variantId, size: line.size },
         data: { quantity: { increment: line.quantity } },
       });
-      // Produk yang sudah dihapus tidak perlu dikembalikan stoknya
+      // produk udah dihapus, skip
       if (count === 0) continue;
 
       await tx.product.update({
@@ -461,14 +441,7 @@ export class ProductsService {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Query lanjutan
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Produk terkait untuk halaman detail: grup yang sama didahulukan,
-   * lalu grup lain. Hanya produk PUBLISHED.
-   */
+  /** produk terkait: grup yang sama duluan, cuma PUBLISHED */
   async findRelated(id: string, limit = 4): Promise<ProductView[]> {
     const product = await this.findRow(id);
     if (product.status !== 'PUBLISHED') {
@@ -501,11 +474,7 @@ export class ProductsService {
     );
   }
 
-  /**
-   * Statistik katalog untuk dashboard admin:
-   * groupBy (jumlah per status), aggregate (total stok), count (rekomendasi),
-   * dan query JOIN untuk ukuran yang stoknya menipis.
-   */
+  /** statistik katalog: groupBy, aggregate, count, sama query JOIN stok menipis */
   async getStats() {
     const [byStatus, totals, recommendedPublished, lowStock] =
       await Promise.all([
@@ -520,9 +489,7 @@ export class ProductsService {
         this.prisma.product.count({
           where: { isRecommended: true, status: 'PUBLISHED' },
         }),
-        // Membandingkan dua kolom dari dua tabel (quantity vs lowStockThreshold).
-        // $queryRaw dengan template literal tetap aman dari SQL injection
-        // karena nilai dikirim sebagai parameter, bukan digabung ke string.
+        // $queryRaw pakai template literal, nilainya jadi parameter jadi aman dari SQL injection
         this.prisma.$queryRaw<
           {
             variantId: string;

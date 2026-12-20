@@ -10,6 +10,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 import { BadRequestException, ConflictException, Injectable, NotFoundException, } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StockMovementsService } from '../stock-movements/stock-movements.service.js';
+import { isStaff } from '../auth/auth.types.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_PRODUCT_STOCK, MAX_RECOMMENDED_PRODUCTS, PRODUCT_SIZES, } from './entities/product.entity.js';
 const withSizes = { sizeStocks: true };
 const emptySizeRows = () => PRODUCT_SIZES.map((size) => ({ size, quantity: 0 }));
@@ -81,6 +82,23 @@ let ProductsService = class ProductsService {
             }
         }
         return [...map.values()];
+    }
+    toView(product, role) {
+        if (role === 'OWNER')
+            return product;
+        const { costPrice: _hidden, ...rest } = product;
+        return rest;
+    }
+    async findVisible(role, status) {
+        const products = await this.findAll(isStaff(role) ? status : 'PUBLISHED');
+        return products.map((p) => this.toView(p, role));
+    }
+    async findOneVisible(id, role) {
+        const product = await this.findOne(id);
+        if (!isStaff(role) && product.status !== 'PUBLISHED') {
+            throw new NotFoundException('Produk tidak ditemukan.');
+        }
+        return this.toView(product, role);
     }
     async create(dto) {
         const stock = dto.stock ?? DEFAULT_PRODUCT_STOCK;
@@ -177,7 +195,7 @@ let ProductsService = class ProductsService {
         }
         return { id };
     }
-    async allocateStock(id, dto) {
+    async allocateStock(id, dto, actorName) {
         const allocations = dto.allocations ?? {};
         const totalRequested = PRODUCT_SIZES.reduce((sum, size) => sum + (allocations[size] ?? 0), 0);
         if (totalRequested <= 0) {
@@ -207,6 +225,7 @@ let ProductsService = class ProductsService {
                     beforeQty: updated.quantity - addQty,
                     afterQty: updated.quantity,
                     reason: 'ALOKASI_AWAL',
+                    actorName,
                 });
             }
             return this.findRow(id, tx);
@@ -258,6 +277,7 @@ let ProductsService = class ProductsService {
                 afterQty: after.quantity,
                 reason: context.reason,
                 reference: context.reference,
+                actorName: context.actorName,
             });
             reserved.set(line.variantId, this.toProduct(await this.findRow(line.variantId, tx)));
         }
@@ -287,11 +307,15 @@ let ProductsService = class ProductsService {
                 afterQty: after.quantity,
                 reason: context.reason,
                 reference: context.reference,
+                actorName: context.actorName,
             });
         }
     }
     async findRelated(id, limit = 4) {
         const product = await this.findRow(id);
+        if (product.status !== 'PUBLISHED') {
+            throw new NotFoundException('Produk tidak ditemukan.');
+        }
         const base = {
             status: 'PUBLISHED',
             id: { not: product.id },
@@ -311,7 +335,7 @@ let ProductsService = class ProductsService {
                 take: limit - sameGroup.length,
             })
             : [];
-        return [...sameGroup, ...otherGroups].map((row) => this.toProduct(row));
+        return [...sameGroup, ...otherGroups].map((row) => this.toView(this.toProduct(row)));
     }
     async getStats() {
         const [byStatus, totals, recommendedPublished, lowStock] = await Promise.all([

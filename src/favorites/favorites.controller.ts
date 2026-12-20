@@ -3,7 +3,7 @@ import { FavoritesService } from './favorites.service.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { type AuthUser } from '../auth/auth.types.js';
 
-// Semua rute wajib login
+// semua wajib login
 @Controller('favorites')
 export class FavoritesController {
   constructor(private readonly favoritesService: FavoritesService) {}

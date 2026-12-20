@@ -12,13 +12,7 @@ import { type AuthRequest, type AuthUser } from '../auth.types.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import { ROLES_KEY } from '../decorators/roles.decorator.js';
 
-/**
- * Guard global (didaftarkan di AppModule), berjalan sebelum setiap controller:
- * 1. Membaca header `Authorization: Bearer <token>`.
- * 2. Memverifikasi tanda tangan & masa berlaku JWT.
- * 3. Rute tanpa @Public() → tanpa token / token tidak valid = 401.
- * 4. Rute dengan @Roles(...) → role tidak sesuai = 403.
- */
+// dicek sebelum masuk controller: gak ada token / token salah = 401, role gak cocok = 403
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
@@ -44,7 +38,7 @@ export class JwtAuthGuard implements CanActivate {
       try {
         request.user = await this.jwtService.verifyAsync<AuthUser>(token);
       } catch {
-        // Token palsu, rusak, atau kedaluwarsa
+        // token palsu atau expired
         if (!isPublic) {
           throw new UnauthorizedException(
             'Sesi tidak valid atau sudah kedaluwarsa. Silakan login ulang.',

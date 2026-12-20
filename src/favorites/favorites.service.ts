@@ -6,12 +6,10 @@ import {
 } from '../products/products.service.js';
 
 export interface FavoritesView {
-  /** Sama dengan favoriteIds di frontend. */
   favoriteIds: string[];
   products: ProductView[];
 }
 
-/** Favorit per akun, tersimpan di tabel favorites. */
 @Injectable()
 export class FavoritesService {
   constructor(
@@ -21,7 +19,7 @@ export class FavoritesService {
 
   async get(userId: string): Promise<FavoritesView> {
     const rows = await this.prisma.favorite.findMany({
-      // Produk yang sudah tidak dijual tidak ditampilkan
+      // produk yang gak dijual gak ditampilin
       where: { userId, product: { status: 'PUBLISHED' } },
       orderBy: { addedAt: 'asc' },
       select: { productId: true },
@@ -34,7 +32,7 @@ export class FavoritesService {
     return { favoriteIds: products.map((p) => p.id), products };
   }
 
-  /** Idempoten: menambahkan produk yang sudah difavoritkan tidak membuat duplikat. */
+  /** kalau udah difavoritin, gak bikin duplikat */
   async add(userId: string, productId: string): Promise<FavoritesView> {
     const product = await this.prisma.product.findUnique({
       where: { id: productId },

@@ -1,8 +1,3 @@
-# Uji semua endpoint dengan ekstensi VS Code "REST Client".
-# Persiapan: npx prisma migrate dev → npx prisma db seed → npm run start:dev
-# Jalankan dari atas ke bawah: token & id disimpan otomatis dari response.
-# Ganti password owner/admin di bawah bila sudah diubah lewat OWNER_PASSWORD / ADMIN_PASSWORD.
-
 @baseUrl = http://127.0.0.1:3001
 @json = application/json
 
@@ -10,10 +5,10 @@
 GET {{baseUrl}}/
 
 ############################################################
-# AUTH — bcrypt + JWT
+# AUTH
 ############################################################
 
-### 1. Registrasi pelanggan → password disimpan sebagai hash bcrypt
+### 1. Registrasi pelanggan - password disimpan sebagai hash bcrypt
 # @name register
 POST {{baseUrl}}/auth/register
 Content-Type: {{json}}
@@ -26,7 +21,7 @@ Content-Type: {{json}}
   "password": "rahasia123"
 }
 
-### 2. Login Owner → response berisi accessToken
+### 2. Login Owner - response berisi accessToken
 # @name loginOwner
 POST {{baseUrl}}/auth/login
 Content-Type: {{json}}
@@ -51,31 +46,30 @@ Content-Type: {{json}}
 @adminToken = {{loginAdmin.response.body.accessToken}}
 @customerToken = {{loginCustomer.response.body.accessToken}}
 
-### 5. Endpoint privat DENGAN token → 200
+### 5. Endpoint privat DENGAN token - 200
 GET {{baseUrl}}/auth/me
 Authorization: Bearer {{customerToken}}
 
-### 6. Endpoint privat TANPA token → 401
+### 6. Endpoint privat TANPA token - 401
 GET {{baseUrl}}/auth/me
 
-### 7. Token palsu → 401
+### 7. Token palsu - 401
 GET {{baseUrl}}/auth/me
 Authorization: Bearer token.palsu.sekali
 
-### 8. Login salah → 401
+### 8. Login salah - 401
 POST {{baseUrl}}/auth/login
 Content-Type: {{json}}
 
 { "username": "owner", "password": "salah" }
 
-### 9. RATE LIMIT: maksimal 5 percobaan login per menit per IP (login no. 2–8 ikut terhitung).
-###    Klik Send berulang kali → setelah batas terlampaui muncul 429 Too Many Requests.
+### 9. Rate limit login (klik Send terus sampai 429)
 POST {{baseUrl}}/auth/login
 Content-Type: {{json}}
 
 { "username": "owner", "password": "tebak-tebak" }
 
-### 10. Mendaftar sebagai OWNER lewat field role → 400 (ditolak)
+### 10. Mendaftar sebagai OWNER lewat field role - 400 (ditolak)
 POST {{baseUrl}}/auth/register
 Content-Type: {{json}}
 
@@ -98,20 +92,20 @@ GET {{baseUrl}}/products/blus-parang-sogan
 ### 14. Produk terkait (publik)
 GET {{baseUrl}}/products/tunik-parang-rusak/related?limit=4
 
-### 15. Tambah produk TANPA token → 401
+### 15. Tambah produk TANPA token - 401
 POST {{baseUrl}}/products
 Content-Type: {{json}}
 
 { "name": "Coba Tanpa Login: Biru", "group": "Blus Batik Doby Ritsleting Belakang", "motifSubtitle": "Biru", "price": 250000, "image": "/images/blus/blus-mega-mendung.webp" }
 
-### 16. Tambah produk sebagai PELANGGAN → 403
+### 16. Tambah produk sebagai PELANGGAN - 403
 POST {{baseUrl}}/products
 Content-Type: {{json}}
 Authorization: Bearer {{customerToken}}
 
 { "name": "Coba Pelanggan: Biru", "group": "Blus Batik Doby Ritsleting Belakang", "motifSubtitle": "Biru", "price": 250000, "image": "/images/blus/blus-mega-mendung.webp" }
 
-### 17. Tambah produk sebagai ADMIN → 201
+### 17. Tambah produk sebagai ADMIN - 201
 # @name createProduct
 POST {{baseUrl}}/products
 Content-Type: {{json}}
@@ -128,14 +122,14 @@ Authorization: Bearer {{adminToken}}
 
 @createdId = {{createProduct.response.body.id}}
 
-### 18. Ubah harga modal sebagai ADMIN → 403 (khusus Owner)
+### 18. Ubah harga modal sebagai ADMIN - 403 (khusus Owner)
 PATCH {{baseUrl}}/products/{{createdId}}
 Content-Type: {{json}}
 Authorization: Bearer {{adminToken}}
 
 { "costPrice": 180000 }
 
-### 19. Ubah produk sebagai OWNER → 200
+### 19. Ubah produk sebagai OWNER - 200
 PATCH {{baseUrl}}/products/{{createdId}}
 Content-Type: {{json}}
 Authorization: Bearer {{ownerToken}}
@@ -200,14 +194,14 @@ Authorization: Bearer {{customerToken}}
 GET {{baseUrl}}/orders
 Authorization: Bearer {{customerToken}}
 
-### 28. Pelanggan mencoba memproses pesanan → 403
+### 28. Pelanggan mencoba memproses pesanan - 403
 PATCH {{baseUrl}}/orders/{{orderId}}/status
 Content-Type: {{json}}
 Authorization: Bearer {{customerToken}}
 
 { "status": "DIPROSES" }
 
-### 29. Admin memproses pesanan → 200
+### 29. Admin memproses pesanan - 200
 PATCH {{baseUrl}}/orders/{{orderId}}/status
 Content-Type: {{json}}
 Authorization: Bearer {{adminToken}}
@@ -234,10 +228,10 @@ Authorization: Bearer {{adminToken}}
 GET {{baseUrl}}/stock-movements?variantId=blus-parang-sogan
 Authorization: Bearer {{adminToken}}
 
-### 34. Hapus produk sebagai ADMIN → 403 (khusus Owner)
+### 34. Hapus produk sebagai ADMIN - 403 (khusus Owner)
 DELETE {{baseUrl}}/products/{{createdId}}
 Authorization: Bearer {{adminToken}}
 
-### 35. Hapus produk sebagai OWNER → 200
+### 35. Hapus produk sebagai OWNER - 200
 DELETE {{baseUrl}}/products/{{createdId}}
 Authorization: Bearer {{ownerToken}}

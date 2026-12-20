@@ -14,7 +14,7 @@ import { ProductSize } from '../generated/prisma/enums.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { type AuthUser } from '../auth/auth.types.js';
 
-// Semua rute wajib login; keranjang selalu milik user yang sedang login
+// semua wajib login
 @Controller('cart')
 export class CartController {
   constructor(private readonly cartService: CartService) {}

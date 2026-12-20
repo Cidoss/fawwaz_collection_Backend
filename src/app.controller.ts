@@ -7,7 +7,7 @@ export class AppController {
   constructor(private readonly appService: AppService) {}
 
   @Public()
-  @Get() // GET / — status server & database
+  @Get() // cek server & database
   getStatus() {
     return this.appService.getStatus();
   }

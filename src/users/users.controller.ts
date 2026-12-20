@@ -8,7 +8,7 @@ import { Roles } from '../auth/decorators/roles.decorator.js';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @Get() // GET /users?role=CUSTOMER (jumlah pelanggan di dashboard)
+  @Get() // GET /users?role=CUSTOMER
   findAll(
     @Query('role', new ParseEnumPipe(UserRole, { optional: true }))
     role?: UserRole,

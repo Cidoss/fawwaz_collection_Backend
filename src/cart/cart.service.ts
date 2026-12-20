@@ -15,9 +15,8 @@ export interface CartLineView {
   image: string;
   unitPrice: number;
   lineTotal: number;
-  /** Stok ukuran ini yang tersedia saat ini. */
   availableStock: number;
-  /** false bila produk sudah tidak dijual atau stok tidak cukup. */
+  /** false kalau produk gak dijual / stok kurang */
   isAvailable: boolean;
 }
 
@@ -27,12 +26,11 @@ export interface CartView {
   subtotal: number;
 }
 
-/** Keranjang per akun, tersimpan di tabel cart_items. */
 @Injectable()
 export class CartService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Produk harus PUBLISHED dan stok ukuran harus mencukupi. */
+  /** produk harus PUBLISHED dan stoknya cukup */
   private async assertAvailable(
     productId: string,
     size: ProductSize,

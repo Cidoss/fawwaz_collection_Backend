@@ -12,10 +12,7 @@ export interface AuthResult {
   user: PublicUser;
 }
 
-/**
- * Hash palsu untuk username yang tidak terdaftar, supaya waktu respons login
- * sama saja dengan username yang ada (penyerang tidak bisa menebak username dari selisih waktu).
- */
+// hash palsu, biar waktu respons sama walau username gak ada
 const DUMMY_HASH =
   '$2b$10$CwTycUXWue0Thq9StjUM0uJ8.1Zpq2mJ9eX6s0lW3Qy8tO7q1G3hS';
 
@@ -26,9 +23,8 @@ export class AuthService {
     private readonly jwtService: JwtService,
   ) {}
 
-  /** Registrasi publik selalu membuat akun CUSTOMER (tidak bisa mendaftar sebagai admin). */
   async register(dto: RegisterDto): Promise<AuthResult> {
-    // Field ditulis satu per satu: role selalu CUSTOMER, apa pun yang dikirim client
+    // role dipaksa CUSTOMER, gak bisa daftar jadi admin
     const user = await this.usersService.create({
       name: dto.name,
       username: dto.username,
@@ -47,7 +43,7 @@ export class AuthService {
       found?.passwordHash ?? DUMMY_HASH,
     );
 
-    // Pesan sama untuk username salah maupun password salah
+    // pesannya disamain biar gak ketahuan mana yang salah
     if (!found || !passwordOk) {
       throw new UnauthorizedException(
         'Login ditolak. Username atau password tidak sesuai.',
@@ -62,7 +58,7 @@ export class AuthService {
     return this.usersService.findById(userId);
   }
 
-  /** Menerbitkan JWT yang ditandatangani dengan JWT_SECRET. */
+  /** bikin JWT pakai JWT_SECRET */
   private async issueToken(user: PublicUser): Promise<AuthResult> {
     const payload: AuthUser = {
       sub: user.id,

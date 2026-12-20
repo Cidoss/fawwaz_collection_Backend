@@ -3,11 +3,13 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AllocateStockDto } from './dto/allocate-stock.dto.js';
 import { type ProductStatus } from './entities/product.entity.js';
+import { type AuthUser } from '../auth/auth.types.js';
 export declare class ProductsController {
     private readonly productsService;
     constructor(productsService: ProductsService);
-    create(createProductDto: CreateProductDto): Promise<import("./entities/product.entity.js").Product>;
-    findAll(status?: ProductStatus): Promise<import("./entities/product.entity.js").Product[]>;
+    private assertCostPriceAccess;
+    create(createProductDto: CreateProductDto, user: AuthUser): Promise<import("./products.service.js").ProductView>;
+    findAll(status: ProductStatus | undefined, user?: AuthUser): Promise<import("./products.service.js").ProductView[]>;
     getStats(): Promise<{
         totalProducts: number;
         byStatus: Record<"PUBLISHED" | "DRAFT" | "HIDDEN" | "ARCHIVED", number>;
@@ -23,10 +25,10 @@ export declare class ProductsController {
             threshold: number;
         }[];
     }>;
-    findOne(id: string): Promise<import("./entities/product.entity.js").Product>;
-    findRelated(id: string, limit?: number): Promise<import("./entities/product.entity.js").Product[]>;
-    update(id: string, updateProductDto: UpdateProductDto): Promise<import("./entities/product.entity.js").Product>;
-    allocateStock(id: string, allocateStockDto: AllocateStockDto): Promise<import("./entities/product.entity.js").Product>;
+    findOne(id: string, user?: AuthUser): Promise<import("./products.service.js").ProductView>;
+    findRelated(id: string, limit?: number): Promise<import("./products.service.js").ProductView[]>;
+    update(id: string, updateProductDto: UpdateProductDto, user: AuthUser): Promise<import("./products.service.js").ProductView>;
+    allocateStock(id: string, allocateStockDto: AllocateStockDto, user: AuthUser): Promise<import("./products.service.js").ProductView>;
     remove(id: string): Promise<{
         id: string;
     }>;

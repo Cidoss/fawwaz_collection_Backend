@@ -11,7 +11,6 @@ import {
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
-/** Aturan sama dengan form registrasi di frontend (RegisterPopUp.jsx). */
 export class RegisterDto {
   @Transform(trimString)
   @IsString()
@@ -48,7 +47,7 @@ export class RegisterDto {
 
   @IsString()
   @MinLength(8, { message: 'Password minimal 8 karakter.' })
-  // bcrypt hanya memakai 72 byte pertama, jadi password lebih panjang ditolak
+  // bcrypt cuma baca 72 byte pertama
   @MaxLength(72, { message: 'Password maksimal 72 karakter.' })
   password: string;
 }

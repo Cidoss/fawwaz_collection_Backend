@@ -5,11 +5,7 @@ if (existsSync('.env')) {
   process.loadEnvFile('.env');
 }
 
-/**
- * Test e2e memakai database TERPISAH agar data asli tidak terhapus.
- * Default: nama database dari DATABASE_URL + "_test",
- * atau isi DATABASE_URL_TEST di .env untuk menentukan sendiri.
- */
+// test e2e pakai database terpisah (nama database + _test)
 function testDatabaseUrl(): string {
   if (process.env.DATABASE_URL_TEST) return process.env.DATABASE_URL_TEST;
   if (!process.env.DATABASE_URL) {
@@ -21,7 +17,6 @@ function testDatabaseUrl(): string {
 }
 
 const databaseUrl = testDatabaseUrl();
-// Dipasang juga di proses utama agar global-setup memakai database test
 process.env.DATABASE_URL = databaseUrl;
 
 export default defineConfig({
@@ -34,11 +29,11 @@ export default defineConfig({
     env: {
       DATABASE_URL: databaseUrl,
       JWT_SECRET: 'rahasia-khusus-test-e2e',
-      // Batas tinggi agar test lain tidak terkena 429; test rate limit menurunkannya sendiri
+      // limit dinaikin biar test lain gak kena 429
       LOGIN_RATE_LIMIT: '1000',
       REGISTER_RATE_LIMIT: '1000',
     },
-    // Semua file memakai database yang sama, jadi dijalankan bergantian
+    // satu database dipakai bareng, jadi jalan bergantian
     fileParallelism: false,
     testTimeout: 30000,
     hookTimeout: 60000,

@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { Prisma, type UserRole } from '../generated/prisma/client.js';
 import { hashPassword } from '../auth/password.util.js';
 
-/** Field yang aman dikirim ke client. passwordHash sengaja tidak pernah dipilih. */
+/** field yang aman dikirim, passwordHash gak ikut */
 export const publicUserSelect = {
   id: true,
   name: true,
@@ -60,13 +60,13 @@ export class UsersService {
           gmail,
           phone: input.phone ?? null,
           role: input.role,
-          // Yang disimpan hanya hash bcrypt, bukan password asli
+          // yang disimpan hash-nya aja, bukan password asli
           passwordHash: await hashPassword(input.password),
         },
         select: publicUserSelect,
       });
     } catch (error) {
-      // Dua pendaftaran bersamaan dengan username/email yang sama
+      // username/email ternyata udah kepakai
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
@@ -77,7 +77,7 @@ export class UsersService {
     }
   }
 
-  /** Dipakai saat login: satu-satunya tempat passwordHash dibaca dari database. */
+  /** khusus login, satu-satunya yang ambil passwordHash */
   findForLogin(username: string) {
     return this.prisma.user.findUnique({
       where: { username: username.trim().toLowerCase() },

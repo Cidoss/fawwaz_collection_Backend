@@ -18,12 +18,12 @@ import { type AuthUser } from '../auth/auth.types.js';
 
 const ORDER_STATUS_ENUM = Object.fromEntries(ORDER_STATUSES.map((s) => [s, s]));
 
-// Semua rute pesanan wajib login (tidak ada @Public)
+// semua wajib login
 @Controller('orders')
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
-  @Post() // POST /orders — dicatat atas nama user yang login
+  @Post() // POST /orders
   create(
     @Body() createOrderDto: CreateOrderDto,
     @CurrentUser() user: AuthUser,
@@ -31,7 +31,7 @@ export class OrdersController {
     return this.ordersService.create(createOrderDto, user);
   }
 
-  @Get() // GET /orders?status=BARU — staf: semua; pelanggan: miliknya
+  @Get() // GET /orders?status=BARU
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('status', new ParseEnumPipe(ORDER_STATUS_ENUM, { optional: true }))
@@ -40,7 +40,7 @@ export class OrdersController {
     return this.ordersService.findAllFor(user, status);
   }
 
-  // Harus di atas ':id' agar "stats" tidak dianggap sebagai id pesanan
+  // taruh di atas ':id', kalau gak 'stats' kebaca sebagai id
   @Get('stats') // GET /orders/stats (staf)
   @Roles('OWNER', 'ADMIN')
   getStats() {

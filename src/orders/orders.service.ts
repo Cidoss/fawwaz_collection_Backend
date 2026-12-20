@@ -23,7 +23,6 @@ import {
   transitionError,
 } from './order.utils.js';
 
-/** Field yang dikirim ke client (tanpa id internal tabel item/riwayat). */
 const orderSelect = {
   id: true,
   customerId: true,
@@ -65,11 +64,7 @@ export class OrdersService {
     private readonly productsService: ProductsService,
   ) {}
 
-  /**
-   * Membuat pesanan dalam SATU transaksi database:
-   * ambil nomor pesanan → cek & kurangi stok → simpan pesanan + item + riwayat status.
-   * Jika satu langkah gagal (misalnya stok kurang), semuanya dibatalkan.
-   */
+  // semua dalam satu transaksi, kalau stok kurang semuanya batal
   async create(dto: CreateOrderDto, customer: AuthUser): Promise<Order> {
     const shipping = SHIPPING_SERVICES.find(
       (s) => s.id === dto.shippingServiceId,
@@ -82,9 +77,7 @@ export class OrdersService {
       const now = new Date();
       const dayKey = jakartaDayKey(now);
 
-      // Nomor pesanan: upsert + increment berjalan atomik di PostgreSQL.
-      // Jika stok ternyata kurang, transaksi batal dan kenaikan nomor ikut dibatalkan,
-      // jadi tidak ada nomor pesanan yang terlewat.
+      // nomor ikut batal kalau transaksi gagal, jadi gak ada nomor yang loncat
       const counter = await tx.orderCounter.upsert({
         where: { date: dayKey },
         create: { date: dayKey, value: 1 },
@@ -98,8 +91,7 @@ export class OrdersService {
         actorName: customer.name,
       });
 
-      // Harga selalu diambil dari database, bukan dari client.
-      // Baris dengan varian + ukuran yang sama digabung.
+      // harga diambil dari database, bukan dari client
       const lines: Prisma.OrderItemCreateWithoutOrderInput[] = [];
       for (const line of dto.items) {
         const product = reserved.find((p) => p.id === line.variantId);
@@ -125,7 +117,7 @@ export class OrdersService {
       const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
       const discount = 0;
 
-      // Barang yang sudah dipesan dikeluarkan dari keranjang pelanggan
+      // barang yang udah dipesan dihapus dari keranjang
       await tx.cartItem.deleteMany({
         where: {
           userId: customer.sub,
@@ -162,7 +154,7 @@ export class OrdersService {
     });
   }
 
-  /** Staf melihat semua pesanan; pelanggan hanya pesanannya sendiri. */
+  /** staf lihat semua, pelanggan cuma pesanannya sendiri */
   findAllFor(viewer: AuthUser, status?: OrderStatus): Promise<Order[]> {
     return this.findAll(status, isStaff(viewer.role) ? undefined : viewer.sub);
   }
@@ -180,7 +172,7 @@ export class OrdersService {
       where: { id },
       select: orderSelect,
     });
-    // Pesanan milik orang lain dianggap tidak ada (tidak membocorkan keberadaannya)
+    // pesanan orang lain dianggap gak ada
     const forbidden =
       viewer && !isStaff(viewer.role) && order?.customerId !== viewer.sub;
     if (!order || forbidden) {
@@ -189,10 +181,7 @@ export class OrdersService {
     return order;
   }
 
-  /**
-   * Staf memindahkan status sesuai alur.
-   * Pelanggan hanya boleh membatalkan pesanannya sendiri selama masih BARU.
-   */
+  /** pelanggan cuma bisa batalin pesanan sendiri yang masih BARU */
   async updateStatus(
     id: string,
     dto: UpdateOrderStatusDto,
@@ -221,8 +210,7 @@ export class OrdersService {
         throw new ConflictException(error);
       }
 
-      // Update bersyarat: gagal bila status sudah diubah orang lain di saat yang sama,
-      // sehingga stok tidak dikembalikan dua kali.
+      // update bersyarat biar stok gak balik dua kali
       const { count } = await tx.order.updateMany({
         where: { id, status: current.status },
         data: { status: dto.status },
@@ -253,10 +241,7 @@ export class OrdersService {
     });
   }
 
-  /**
-   * Statistik untuk kartu dashboard admin (adminDashboardPage.jsx):
-   * omzet & unit terjual dari pesanan SELESAI, jumlah pesanan per status.
-   */
+  /** statistik dashboard: omzet & unit dari pesanan SELESAI */
   async getStats() {
     const [byStatus, completed, unitsSold] = await Promise.all([
       this.prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
@@ -285,7 +270,7 @@ export class OrdersService {
       byStatus: statusCount,
       newOrders: statusCount.BARU,
       completedOrders: completed._count._all,
-      /** Omzet produk = subtotal - diskon (tanpa ongkir), sama dengan rumus di frontend. */
+      // omzet = subtotal - diskon (tanpa ongkir)
       productRevenue: subtotal - discount,
       grossRevenue: completed._sum.grandTotal ?? 0,
       unitsSold: unitsSold._sum.quantity ?? 0,

@@ -1,7 +1,7 @@
 import { type Request } from 'express';
 import { type UserRole } from '../generated/prisma/enums.js';
 
-/** Isi (payload) token JWT. `sub` = id user. */
+/** isi token, sub = id user */
 export interface AuthUser {
   sub: string;
   username: string;

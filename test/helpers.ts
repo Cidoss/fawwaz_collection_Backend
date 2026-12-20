@@ -17,7 +17,7 @@ export async function createTestApp(): Promise<INestApplication<App>> {
   return app;
 }
 
-/** Mengosongkan semua tabel lalu mengisi ulang 19 produk + akun owner/admin. */
+/** kosongin tabel lalu seed ulang */
 export async function resetDatabase(app: INestApplication) {
   const prisma = app.get(PrismaService);
   await prisma.$executeRawUnsafe(`

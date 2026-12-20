@@ -5,7 +5,6 @@ import {
   type SkuStock,
 } from './entities/product.entity.js';
 
-/** Data awal 19 varian, isinya sama persis dengan INITIAL_CATALOG di frontend. */
 export type SeedProduct = Omit<Product, 'createdAt' | 'updatedAt'>;
 
 const createSeedItem = (

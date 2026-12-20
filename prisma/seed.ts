@@ -1,4 +1,3 @@
-// Dijalankan oleh `npx prisma db seed` (lihat prisma.config.ts)
 import { existsSync } from 'node:fs';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
