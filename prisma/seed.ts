@@ -15,8 +15,14 @@ const prisma = new PrismaClient({
 try {
   const created = await seedDatabase(prisma);
   const total = await prisma.product.count();
+  const staff = await prisma.user.count({
+    where: { role: { in: ['OWNER', 'ADMIN'] } },
+  });
   console.log(
     `Seed selesai: ${created} produk baru ditambahkan, total ${total} produk.`,
+  );
+  console.log(
+    `Akun pengelola tersedia: ${staff} (owner & admin, password ter-hash bcrypt).`,
   );
 } finally {
   await prisma.$disconnect();

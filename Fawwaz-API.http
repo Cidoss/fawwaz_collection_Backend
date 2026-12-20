@@ -1,29 +1,121 @@
+# Uji semua endpoint dengan ekstensi VS Code "REST Client".
+# Persiapan: npx prisma migrate dev → npx prisma db seed → npm run start:dev
+# Jalankan dari atas ke bawah: token & id disimpan otomatis dari response.
+# Ganti password owner/admin di bawah bila sudah diubah lewat OWNER_PASSWORD / ADMIN_PASSWORD.
+
 @baseUrl = http://127.0.0.1:3001
 @json = application/json
 
-
+### 0. Status server & database (publik)
 GET {{baseUrl}}/
 
+############################################################
+# AUTH — bcrypt + JWT
+############################################################
 
-### 1. READ semua produk (19 data awal dari seed)
+### 1. Registrasi pelanggan → password disimpan sebagai hash bcrypt
+# @name register
+POST {{baseUrl}}/auth/register
+Content-Type: {{json}}
+
+{
+  "name": "Siti Aminah",
+  "username": "siti",
+  "gmail": "siti.aminah@gmail.com",
+  "phone": "081234567890",
+  "password": "rahasia123"
+}
+
+### 2. Login Owner → response berisi accessToken
+# @name loginOwner
+POST {{baseUrl}}/auth/login
+Content-Type: {{json}}
+
+{ "username": "owner", "password": "owner123" }
+
+### 3. Login Admin
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
+Content-Type: {{json}}
+
+{ "username": "admin", "password": "admin123" }
+
+### 4. Login pelanggan
+# @name loginCustomer
+POST {{baseUrl}}/auth/login
+Content-Type: {{json}}
+
+{ "username": "siti", "password": "rahasia123" }
+
+@ownerToken = {{loginOwner.response.body.accessToken}}
+@adminToken = {{loginAdmin.response.body.accessToken}}
+@customerToken = {{loginCustomer.response.body.accessToken}}
+
+### 5. Endpoint privat DENGAN token → 200
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{customerToken}}
+
+### 6. Endpoint privat TANPA token → 401
+GET {{baseUrl}}/auth/me
+
+### 7. Token palsu → 401
+GET {{baseUrl}}/auth/me
+Authorization: Bearer token.palsu.sekali
+
+### 8. Login salah → 401
+POST {{baseUrl}}/auth/login
+Content-Type: {{json}}
+
+{ "username": "owner", "password": "salah" }
+
+### 9. RATE LIMIT: maksimal 5 percobaan login per menit per IP (login no. 2–8 ikut terhitung).
+###    Klik Send berulang kali → setelah batas terlampaui muncul 429 Too Many Requests.
+POST {{baseUrl}}/auth/login
+Content-Type: {{json}}
+
+{ "username": "owner", "password": "tebak-tebak" }
+
+### 10. Mendaftar sebagai OWNER lewat field role → 400 (ditolak)
+POST {{baseUrl}}/auth/register
+Content-Type: {{json}}
+
+{ "name": "Nakal", "username": "nakal", "gmail": "nakal@gmail.com", "password": "rahasia123", "role": "OWNER" }
+
+############################################################
+# PRODUK
+############################################################
+
+### 11. Katalog publik (tanpa login: hanya PUBLISHED, tanpa costPrice)
 GET {{baseUrl}}/products
 
-### 2. READ dengan filter status
+### 12. Semua produk untuk staf (bisa ?status=)
 GET {{baseUrl}}/products?status=PUBLISHED
+Authorization: Bearer {{adminToken}}
 
-### 3. Status tidak valid → 400
-GET {{baseUrl}}/products?status=abc
-
-### 4. READ satu produk
+### 13. Detail produk (publik)
 GET {{baseUrl}}/products/blus-parang-sogan
 
-### 5. Produk tidak ada → 404 (NotFoundException)
-GET {{baseUrl}}/products/tidak-ada
+### 14. Produk terkait (publik)
+GET {{baseUrl}}/products/tunik-parang-rusak/related?limit=4
 
-### 6. CREATE produk baru (stok opsional, default 10)
+### 15. Tambah produk TANPA token → 401
+POST {{baseUrl}}/products
+Content-Type: {{json}}
+
+{ "name": "Coba Tanpa Login: Biru", "group": "Blus Batik Doby Ritsleting Belakang", "motifSubtitle": "Biru", "price": 250000, "image": "/images/blus/blus-mega-mendung.webp" }
+
+### 16. Tambah produk sebagai PELANGGAN → 403
+POST {{baseUrl}}/products
+Content-Type: {{json}}
+Authorization: Bearer {{customerToken}}
+
+{ "name": "Coba Pelanggan: Biru", "group": "Blus Batik Doby Ritsleting Belakang", "motifSubtitle": "Biru", "price": 250000, "image": "/images/blus/blus-mega-mendung.webp" }
+
+### 17. Tambah produk sebagai ADMIN → 201
 # @name createProduct
 POST {{baseUrl}}/products
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {
   "name": "Blus Batik Doby Uji Coba: Biru Langit",
@@ -31,158 +123,121 @@ Content-Type: {{json}}
   "motifSubtitle": "Biru Langit · Motif Uji",
   "price": 299000,
   "stock": 8,
-  "status": "PUBLISHED",
-  "image": "/images/blus/blus-mega-mendung.webp",
-  "description": "Produk uji untuk verifikasi CRUD dengan PostgreSQL."
+  "image": "/images/blus/blus-mega-mendung.webp"
 }
 
 @createdId = {{createProduct.response.body.id}}
 
-### 7. Nama kembar di grup yang sama → 409 (ConflictException)
-POST {{baseUrl}}/products
-Content-Type: {{json}}
-
-{
-  "name": "blus batik doby uji coba: biru langit",
-  "group": "Blus Batik Doby Ritsleting Belakang",
-  "motifSubtitle": "Duplikat",
-  "price": 299000,
-  "image": "/images/blus/blus-mega-mendung.webp"
-}
-
-### 8. Validasi DTO gagal → 400 (harga < 50.000, grup salah)
-POST {{baseUrl}}/products
-Content-Type: {{json}}
-
-{
-  "name": "Ab",
-  "group": "Kaos",
-  "motifSubtitle": "x",
-  "price": 1000,
-  "image": "foto.jpg"
-}
-
-### 9. UPDATE produk
+### 18. Ubah harga modal sebagai ADMIN → 403 (khusus Owner)
 PATCH {{baseUrl}}/products/{{createdId}}
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
+
+{ "costPrice": 180000 }
+
+### 19. Ubah produk sebagai OWNER → 200
+PATCH {{baseUrl}}/products/{{createdId}}
+Content-Type: {{json}}
+Authorization: Bearer {{ownerToken}}
 
 { "price": 289000, "costPrice": 180000 }
 
-### 10. Rekomendasi ke-6 → 409 (maksimal 5)
-PATCH {{baseUrl}}/products/{{createdId}}
-Content-Type: {{json}}
-
-{ "isRecommended": true }
-
-### 11. Alokasikan stok ke ukuran (wajib sebelum bisa dipesan)
+### 20. Alokasikan stok ke ukuran (staf)
 PATCH {{baseUrl}}/products/blus-parang-sogan/allocate
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 { "allocations": { "S": 1, "M": 4, "L": 3, "XL": 2 } }
 
-### 12. Alokasi melebihi sisa → 409
-PATCH {{baseUrl}}/products/blus-parang-sogan/allocate
-Content-Type: {{json}}
-
-{ "allocations": { "XXL": 99 } }
-
-### 13. Produk terkait (grup sama didahulukan)
-GET {{baseUrl}}/products/tunik-parang-rusak/related?limit=4
-
-### 14. Statistik katalog (groupBy, aggregate, count, JOIN)
+### 21. Statistik katalog (staf)
 GET {{baseUrl}}/products/stats
+Authorization: Bearer {{adminToken}}
 
 ############################################################
-# PESANAN — transaksi database
+# KERANJANG & FAVORIT (per akun)
 ############################################################
 
-### 15. CREATE pesanan (harga dihitung server, stok per ukuran dikurangi)
+### 22. Tambah ke keranjang
+POST {{baseUrl}}/cart/items
+Content-Type: {{json}}
+Authorization: Bearer {{customerToken}}
+
+{ "variantId": "blus-parang-sogan", "size": "M", "quantity": 2 }
+
+### 23. Lihat keranjang
+GET {{baseUrl}}/cart
+Authorization: Bearer {{customerToken}}
+
+### 24. Tambah favorit
+PUT {{baseUrl}}/favorites/tunik-ceplok-navy
+Authorization: Bearer {{customerToken}}
+
+### 25. Lihat favorit
+GET {{baseUrl}}/favorites
+Authorization: Bearer {{customerToken}}
+
+############################################################
+# PESANAN
+############################################################
+
+### 26. Buat pesanan (atas nama pelanggan yang login, keluar dari keranjang otomatis)
 # @name createOrder
 POST {{baseUrl}}/orders
 Content-Type: {{json}}
+Authorization: Bearer {{customerToken}}
 
 {
   "recipientName": "Siti Aminah",
   "phone": "081234567890",
   "address": "Jl. Melati No. 5, Kel. Kebon Kacang, Tanah Abang, Jakarta Pusat 10240",
   "shippingServiceId": "jne-reg",
-  "paymentMethod": "QRIS",
-  "note": "Tolong dibungkus rapi",
-  "items": [
-    { "variantId": "blus-parang-sogan", "size": "M", "quantity": 2 },
-    { "variantId": "blus-parang-sogan", "size": "L", "quantity": 1 }
-  ]
+  "items": [{ "variantId": "blus-parang-sogan", "size": "M", "quantity": 2 }]
 }
 
 @orderId = {{createOrder.response.body.id}}
 
-### 16. Stok ukuran tidak cukup → 409 (tidak ada stok yang berubah)
-POST {{baseUrl}}/orders
-Content-Type: {{json}}
-
-{
-  "recipientName": "Siti Aminah",
-  "address": "Jl. Melati No. 5, Jakarta Pusat",
-  "shippingServiceId": "jne-yes",
-  "items": [{ "variantId": "blus-parang-sogan", "size": "XXL", "quantity": 1 }]
-}
-
-### 17. READ semua pesanan
+### 27. Pesanan saya (pelanggan hanya melihat miliknya)
 GET {{baseUrl}}/orders
+Authorization: Bearer {{customerToken}}
 
-### 18. READ pesanan berstatus BARU
-GET {{baseUrl}}/orders?status=BARU
-
-### 19. READ satu pesanan
-GET {{baseUrl}}/orders/{{orderId}}
-
-### 20. Lompat status BARU → SELESAI → 409
+### 28. Pelanggan mencoba memproses pesanan → 403
 PATCH {{baseUrl}}/orders/{{orderId}}/status
 Content-Type: {{json}}
+Authorization: Bearer {{customerToken}}
 
-{ "status": "SELESAI" }
+{ "status": "DIPROSES" }
 
-### 21. Proses pesanan
+### 29. Admin memproses pesanan → 200
 PATCH {{baseUrl}}/orders/{{orderId}}/status
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 { "status": "DIPROSES", "reason": "Pembayaran QRIS diterima" }
 
-### 22. Kirim pesanan
-PATCH {{baseUrl}}/orders/{{orderId}}/status
-Content-Type: {{json}}
+### 30. Semua pesanan (staf)
+GET {{baseUrl}}/orders
+Authorization: Bearer {{adminToken}}
 
-{ "status": "DIKIRIM", "reason": "Resi JNE: CGK1234567890" }
-
-### 23. Selesaikan pesanan (masuk omzet)
-PATCH {{baseUrl}}/orders/{{orderId}}/status
-Content-Type: {{json}}
-
-{ "status": "SELESAI" }
-
-### 24. Statistik pesanan untuk dashboard (omzet, unit terjual)
+### 31. Statistik pesanan (staf)
 GET {{baseUrl}}/orders/stats
+Authorization: Bearer {{adminToken}}
 
 ############################################################
-# RIWAYAT STOK
+# PENGELOLA
 ############################################################
 
-### 25. Riwayat stok satu produk
+### 32. Daftar pelanggan (staf, tanpa passwordHash)
+GET {{baseUrl}}/users?role=CUSTOMER
+Authorization: Bearer {{adminToken}}
+
+### 33. Riwayat stok (staf)
 GET {{baseUrl}}/stock-movements?variantId=blus-parang-sogan
+Authorization: Bearer {{adminToken}}
 
-### 26. Riwayat penjualan saja
-GET {{baseUrl}}/stock-movements?reason=PENJUALAN
-
-############################################################
-# DELETE
-############################################################
-
-### 27. DELETE produk
+### 34. Hapus produk sebagai ADMIN → 403 (khusus Owner)
 DELETE {{baseUrl}}/products/{{createdId}}
+Authorization: Bearer {{adminToken}}
 
-### 28. Pastikan sudah terhapus → 404
-GET {{baseUrl}}/products/{{createdId}}
-
-### 29. Stop server (Ctrl+C), nyalakan lagi, lalu jalankan ini:
-###     pesanan & perubahan stok masih ada → bukti data tersimpan permanen
-GET {{baseUrl}}/orders/{{orderId}}
+### 35. Hapus produk sebagai OWNER → 200
+DELETE {{baseUrl}}/products/{{createdId}}
+Authorization: Bearer {{ownerToken}}

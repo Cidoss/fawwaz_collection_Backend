@@ -56,6 +56,8 @@ export class OrderStatusChange {
 /** Bentuk pesanan yang dikirim ke client (kontrak dengan frontend). */
 export class Order {
   id: string;
+  /** Id akun pelanggan yang memesan. */
+  customerId: string | null;
   recipientName: string;
   phone: string | null;
   address: string;

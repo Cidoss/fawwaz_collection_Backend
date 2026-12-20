@@ -1,6 +1,7 @@
 import { type PrismaClient } from '../generated/prisma/client.js';
 import { PRODUCT_SIZES } from '../products/entities/product.entity.js';
 import { INITIAL_PRODUCTS_SEED } from '../products/products.seed.js';
+import { hashPassword } from '../auth/password.util.js';
 
 /**
  * Mengisi 19 produk awal. Aman dijalankan berulang kali:
@@ -33,5 +34,40 @@ export async function seedDatabase(prisma: PrismaClient): Promise<number> {
     });
     created += 1;
   }
+  await seedStaffAccounts(prisma);
   return created;
+}
+
+/**
+ * Akun pengelola awal (OWNER & ADMIN). Password diambil dari .env, disimpan sebagai hash bcrypt.
+ * Akun yang sudah ada tidak diubah, jadi password yang sudah diganti tetap aman.
+ */
+export async function seedStaffAccounts(prisma: PrismaClient): Promise<void> {
+  const accounts = [
+    {
+      username: 'owner',
+      name: 'Pemilik Fawwaz Collection',
+      gmail: 'owner.fawwaz@gmail.com',
+      role: 'OWNER' as const,
+      password: process.env.OWNER_PASSWORD || 'owner123',
+    },
+    {
+      username: 'admin',
+      name: 'Staf Operasional',
+      gmail: 'admin.fawwaz@gmail.com',
+      role: 'ADMIN' as const,
+      password: process.env.ADMIN_PASSWORD || 'admin123',
+    },
+  ];
+
+  for (const { password, ...account } of accounts) {
+    const exists = await prisma.user.findUnique({
+      where: { username: account.username },
+      select: { id: true },
+    });
+    if (exists) continue;
+    await prisma.user.create({
+      data: { ...account, passwordHash: await hashPassword(password) },
+    });
+  }
 }

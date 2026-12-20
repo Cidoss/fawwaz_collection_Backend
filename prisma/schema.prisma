@@ -1,3 +1,6 @@
+// Skema database Fawwaz Collection (PostgreSQL + Prisma ORM)
+// Nama field mengikuti kontrak data frontend (src/data/Catalog.js & service/adminStore.js).
+
 generator client {
   provider               = "prisma-client"
   output                 = "../src/generated/prisma"
@@ -33,28 +36,36 @@ enum OrderStatus {
   DIBATALKAN
 }
 
+enum UserRole {
+  OWNER
+  ADMIN
+  CUSTOMER
+}
+
 enum StockMovementReason {
   ALOKASI_AWAL
   PENJUALAN
   PEMBATALAN
 }
 
+/// Satu varian produk batik (motif + warna).
 model Product {
+  /// Slug seperti "blus-parang-sogan" untuk data awal, UUID untuk produk baru.
   id                String             @id @default(uuid())
   name              String
   shortTitle        String
   motifSubtitle     String
-
+  /// Salah satu dari 3 kelompok koleksi (divalidasi di DTO).
   group             String
   groupSubtitle     String             @default("")
   materialMeta      String             @default("")
   description       String             @default("") @db.Text
   price             Int
-
+  /// Harga modal, boleh kosong.
   costPrice         Int?
-
+  /// Total stok fisik = jumlah stok per ukuran + unallocated.
   stock             Int
-
+  /// Stok yang belum dialokasikan ke ukuran.
   unallocated       Int
   lowStockThreshold Int                @default(3)
   isRecommended     Boolean            @default(false)
@@ -62,6 +73,8 @@ model Product {
   image             String
   modelImage        String
   sizeStocks        ProductSizeStock[]
+  cartItems         CartItem[]
+  favorites         Favorite[]
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
@@ -70,6 +83,7 @@ model Product {
   @@map("products")
 }
 
+/// Stok per ukuran. Dipisah agar pengurangan stok bisa atomik (tidak oversell).
 model ProductSizeStock {
   productId String
   size      ProductSize
@@ -83,6 +97,9 @@ model ProductSizeStock {
 model Order {
   /// Format ORD-YYYYMMDD-NNNN (tanggal WIB).
   id                String              @id
+  /// Pelanggan yang membuat pesanan. Tetap null bila akunnya dihapus.
+  customerId        String?
+  customer          User?               @relation(fields: [customerId], references: [id], onDelete: SetNull)
   recipientName     String
   phone             String?
   address           String              @db.Text
@@ -102,9 +119,11 @@ model Order {
 
   @@index([status])
   @@index([createdAt])
+  @@index([customerId])
   @@map("orders")
 }
 
+/// Nama & harga disalin saat pesanan dibuat agar riwayat tidak berubah ketika produk diedit/dihapus.
 model OrderItem {
   id          Int         @id @default(autoincrement())
   orderId     String
@@ -147,15 +166,63 @@ model StockMovement {
   timestamp DateTime            @default(now())
   variantId String
   size      ProductSize
+  /// Positif = stok bertambah, negatif = stok berkurang.
   delta     Int
   beforeQty Int
   afterQty  Int
   reason    StockMovementReason
   actorName String              @default("Sistem")
-
+  /// Contoh: id pesanan untuk PENJUALAN / PEMBATALAN.
   reference String?
 
   @@index([variantId])
   @@index([timestamp])
   @@map("stock_movements")
+}
+
+/// Akun pengguna. Password TIDAK disimpan, hanya hash bcrypt-nya.
+model User {
+  id           String     @id @default(uuid())
+  name         String
+  /// Disimpan dalam huruf kecil agar login tidak membedakan huruf besar/kecil.
+  username     String     @unique
+  /// Nama field mengikuti frontend (RegisterPopUp.jsx memakai `gmail`).
+  gmail        String     @unique
+  phone        String?
+  role         UserRole   @default(CUSTOMER)
+  /// Hash bcrypt (contoh: $2b$10$...). Tidak pernah dikirim ke client.
+  passwordHash String
+  orders       Order[]
+  cartItems    CartItem[]
+  favorites    Favorite[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@map("users")
+}
+
+/// Isi keranjang per akun (tetap ada walau logout atau ganti perangkat).
+model CartItem {
+  userId    String
+  productId String
+  size      ProductSize
+  quantity  Int
+  addedAt   DateTime    @default(now())
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId, size])
+  @@map("cart_items")
+}
+
+/// Produk favorit per akun.
+model Favorite {
+  userId    String
+  productId String
+  addedAt   DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@map("favorites")
 }

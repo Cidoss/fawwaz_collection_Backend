@@ -9,7 +9,9 @@ import { StockMovementsService } from '../stock-movements/stock-movements.servic
 import {
   Prisma,
   type StockMovementReason,
+  type UserRole,
 } from '../generated/prisma/client.js';
+import { isStaff } from '../auth/auth.types.js';
 import {
   DEFAULT_LOW_STOCK_THRESHOLD,
   DEFAULT_PRODUCT_STOCK,
@@ -24,7 +26,7 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AllocateStockDto } from './dto/allocate-stock.dto.js';
 
-/** Satu baris permintaan stok (dipakai modul Orders). */
+/** Satu baris permintaan stok . */
 export interface StockLine {
   variantId: string;
   size: ProductSize;
@@ -35,7 +37,14 @@ export interface StockLine {
 export interface StockContext {
   reason: StockMovementReason;
   reference: string;
+  /** Nama pengguna yang memicu perubahan stok . */
+  actorName?: string;
 }
+
+/** Produk yang dikirim ke client. costPrice hanya terlihat oleh OWNER. */
+export type ProductView = Omit<Product, 'costPrice'> & {
+  costPrice?: number | null;
+};
 
 /** Selalu ikut mengambil stok per ukuran agar bisa disusun menjadi `skuStock`. */
 const withSizes = { sizeStocks: true } satisfies Prisma.ProductInclude;
@@ -51,6 +60,10 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly stockMovements: StockMovementsService,
   ) {}
+
+  // ---------------------------------------------------------------------------
+  // Helper
+  // ---------------------------------------------------------------------------
 
   /** Mengubah baris database menjadi bentuk produk yang dipakai frontend. */
   private toProduct(row: ProductRow): Product {
@@ -136,6 +149,38 @@ export class ProductsService {
     }
     return [...map.values()];
   }
+
+  // ---------------------------------------------------------------------------
+  // Hak akses tampilan
+  // ---------------------------------------------------------------------------
+
+  /** Menyembunyikan harga modal dari semua role selain OWNER. */
+  toView(product: Product, role?: UserRole): ProductView {
+    if (role === 'OWNER') return product;
+    const { costPrice: _hidden, ...rest } = product;
+    return rest;
+  }
+
+  /** Tamu & pelanggan hanya melihat produk PUBLISHED; staf melihat semua status. */
+  async findVisible(
+    role?: UserRole,
+    status?: ProductStatus,
+  ): Promise<ProductView[]> {
+    const products = await this.findAll(isStaff(role) ? status : 'PUBLISHED');
+    return products.map((p) => this.toView(p, role));
+  }
+
+  async findOneVisible(id: string, role?: UserRole): Promise<ProductView> {
+    const product = await this.findOne(id);
+    if (!isStaff(role) && product.status !== 'PUBLISHED') {
+      throw new NotFoundException('Produk tidak ditemukan.');
+    }
+    return this.toView(product, role);
+  }
+
+  // ---------------------------------------------------------------------------
+  // CRUD
+  // ---------------------------------------------------------------------------
 
   async create(dto: CreateProductDto): Promise<Product> {
     const stock = dto.stock ?? DEFAULT_PRODUCT_STOCK;
@@ -252,8 +297,15 @@ export class ProductsService {
     return { id };
   }
 
+  // ---------------------------------------------------------------------------
+  // Stok
+  // ---------------------------------------------------------------------------
 
-  async allocateStock(id: string, dto: AllocateStockDto): Promise<Product> {
+  async allocateStock(
+    id: string,
+    dto: AllocateStockDto,
+    actorName?: string,
+  ): Promise<Product> {
     const allocations = dto.allocations ?? {};
     const totalRequested = PRODUCT_SIZES.reduce(
       (sum, size) => sum + (allocations[size] ?? 0),
@@ -268,6 +320,7 @@ export class ProductsService {
     const row = await this.prisma.$transaction(async (tx) => {
       const current = await this.findRow(id, tx);
 
+      // Update bersyarat: hanya berhasil bila sisa stok masih cukup.
       // Aman walau dua admin mengalokasikan bersamaan.
       const { count } = await tx.product.updateMany({
         where: { id, unallocated: { gte: totalRequested } },
@@ -293,6 +346,7 @@ export class ProductsService {
           beforeQty: updated.quantity - addQty,
           afterQty: updated.quantity,
           reason: 'ALOKASI_AWAL',
+          actorName,
         });
       }
 
@@ -361,6 +415,7 @@ export class ProductsService {
         afterQty: after.quantity,
         reason: context.reason,
         reference: context.reference,
+        actorName: context.actorName,
       });
 
       reserved.set(
@@ -401,17 +456,24 @@ export class ProductsService {
         afterQty: after.quantity,
         reason: context.reason,
         reference: context.reference,
+        actorName: context.actorName,
       });
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Query lanjutan
+  // ---------------------------------------------------------------------------
 
   /**
    * Produk terkait untuk halaman detail: grup yang sama didahulukan,
    * lalu grup lain. Hanya produk PUBLISHED.
    */
-  async findRelated(id: string, limit = 4): Promise<Product[]> {
+  async findRelated(id: string, limit = 4): Promise<ProductView[]> {
     const product = await this.findRow(id);
+    if (product.status !== 'PUBLISHED') {
+      throw new NotFoundException('Produk tidak ditemukan.');
+    }
     const base = {
       status: 'PUBLISHED' as const,
       id: { not: product.id },
@@ -434,9 +496,16 @@ export class ProductsService {
           })
         : [];
 
-    return [...sameGroup, ...otherGroups].map((row) => this.toProduct(row));
+    return [...sameGroup, ...otherGroups].map((row) =>
+      this.toView(this.toProduct(row)),
+    );
   }
 
+  /**
+   * Statistik katalog untuk dashboard admin:
+   * groupBy (jumlah per status), aggregate (total stok), count (rekomendasi),
+   * dan query JOIN untuk ukuran yang stoknya menipis.
+   */
   async getStats() {
     const [byStatus, totals, recommendedPublished, lowStock] =
       await Promise.all([
@@ -451,7 +520,9 @@ export class ProductsService {
         this.prisma.product.count({
           where: { isRecommended: true, status: 'PUBLISHED' },
         }),
-
+        // Membandingkan dua kolom dari dua tabel (quantity vs lowStockThreshold).
+        // $queryRaw dengan template literal tetap aman dari SQL injection
+        // karena nilai dikirim sebagai parameter, bukan digabung ke string.
         this.prisma.$queryRaw<
           {
             variantId: string;

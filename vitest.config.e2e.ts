@@ -31,7 +31,13 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     globalSetup: ['./test/global-setup.ts'],
-    env: { DATABASE_URL: databaseUrl },
+    env: {
+      DATABASE_URL: databaseUrl,
+      JWT_SECRET: 'rahasia-khusus-test-e2e',
+      // Batas tinggi agar test lain tidak terkena 429; test rate limit menurunkannya sendiri
+      LOGIN_RATE_LIMIT: '1000',
+      REGISTER_RATE_LIMIT: '1000',
+    },
     // Semua file memakai database yang sama, jadi dijalankan bergantian
     fileParallelism: false,
     testTimeout: 30000,

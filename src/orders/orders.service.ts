@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ProductsService } from '../products/products.service.js';
 import { type Prisma } from '../generated/prisma/client.js';
+import { isStaff, type AuthUser } from '../auth/auth.types.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto.js';
 import {
@@ -24,6 +26,7 @@ import {
 /** Field yang dikirim ke client (tanpa id internal tabel item/riwayat). */
 const orderSelect = {
   id: true,
+  customerId: true,
   recipientName: true,
   phone: true,
   address: true,
@@ -67,7 +70,7 @@ export class OrdersService {
    * ambil nomor pesanan → cek & kurangi stok → simpan pesanan + item + riwayat status.
    * Jika satu langkah gagal (misalnya stok kurang), semuanya dibatalkan.
    */
-  async create(dto: CreateOrderDto): Promise<Order> {
+  async create(dto: CreateOrderDto, customer: AuthUser): Promise<Order> {
     const shipping = SHIPPING_SERVICES.find(
       (s) => s.id === dto.shippingServiceId,
     );
@@ -92,6 +95,7 @@ export class OrdersService {
       const reserved = await this.productsService.reserveStock(tx, dto.items, {
         reason: 'PENJUALAN',
         reference: orderId,
+        actorName: customer.name,
       });
 
       // Harga selalu diambil dari database, bukan dari client.
@@ -121,9 +125,21 @@ export class OrdersService {
       const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
       const discount = 0;
 
+      // Barang yang sudah dipesan dikeluarkan dari keranjang pelanggan
+      await tx.cartItem.deleteMany({
+        where: {
+          userId: customer.sub,
+          OR: lines.map((line) => ({
+            productId: line.variantId,
+            size: line.size,
+          })),
+        },
+      });
+
       return tx.order.create({
         data: {
           id: orderId,
+          customerId: customer.sub,
           recipientName: dto.recipientName,
           phone: dto.phone ?? null,
           address: dto.address,
@@ -146,33 +162,58 @@ export class OrdersService {
     });
   }
 
-  findAll(status?: OrderStatus): Promise<Order[]> {
+  /** Staf melihat semua pesanan; pelanggan hanya pesanannya sendiri. */
+  findAllFor(viewer: AuthUser, status?: OrderStatus): Promise<Order[]> {
+    return this.findAll(status, isStaff(viewer.role) ? undefined : viewer.sub);
+  }
+
+  findAll(status?: OrderStatus, customerId?: string): Promise<Order[]> {
     return this.prisma.order.findMany({
-      where: { status },
+      where: { status, customerId },
       select: orderSelect,
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async findOne(id: string): Promise<Order> {
+  async findOne(id: string, viewer?: AuthUser): Promise<Order> {
     const order = await this.prisma.order.findUnique({
       where: { id },
       select: orderSelect,
     });
-    if (!order) {
+    // Pesanan milik orang lain dianggap tidak ada (tidak membocorkan keberadaannya)
+    const forbidden =
+      viewer && !isStaff(viewer.role) && order?.customerId !== viewer.sub;
+    if (!order || forbidden) {
       throw new NotFoundException(`Pesanan ${id} tidak ditemukan.`);
     }
     return order;
   }
 
-  async updateStatus(id: string, dto: UpdateOrderStatusDto): Promise<Order> {
+  /**
+   * Staf memindahkan status sesuai alur.
+   * Pelanggan hanya boleh membatalkan pesanannya sendiri selama masih BARU.
+   */
+  async updateStatus(
+    id: string,
+    dto: UpdateOrderStatusDto,
+    actor: AuthUser,
+  ): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.order.findUnique({
         where: { id },
-        select: { status: true, items: true },
+        select: { status: true, items: true, customerId: true },
       });
-      if (!current) {
+      const isOwnOrder = current?.customerId === actor.sub;
+      if (!current || (!isStaff(actor.role) && !isOwnOrder)) {
         throw new NotFoundException(`Pesanan ${id} tidak ditemukan.`);
+      }
+      if (
+        !isStaff(actor.role) &&
+        (dto.status !== 'DIBATALKAN' || current.status !== 'BARU')
+      ) {
+        throw new ForbiddenException(
+          'Pelanggan hanya dapat membatalkan pesanan yang masih berstatus BARU.',
+        );
       }
 
       const error = transitionError(current.status, dto.status);
@@ -196,6 +237,7 @@ export class OrdersService {
         await this.productsService.releaseStock(tx, current.items, {
           reason: 'PEMBATALAN',
           reference: id,
+          actorName: actor.name,
         });
       }
 

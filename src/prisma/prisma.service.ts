@@ -7,7 +7,10 @@ import {
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
-
+/**
+ * Provider Prisma Client. Di-inject ke service lain lewat Dependency Injection,
+ * menggantikan array di memori yang dipakai sejak Pekan 9.
+ */
 @Injectable()
 export class PrismaService
   extends PrismaClient
