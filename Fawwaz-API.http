@@ -1,0 +1,188 @@
+@baseUrl = http://127.0.0.1:3001
+@json = application/json
+
+
+GET {{baseUrl}}/
+
+
+### 1. READ semua produk (19 data awal dari seed)
+GET {{baseUrl}}/products
+
+### 2. READ dengan filter status
+GET {{baseUrl}}/products?status=PUBLISHED
+
+### 3. Status tidak valid → 400
+GET {{baseUrl}}/products?status=abc
+
+### 4. READ satu produk
+GET {{baseUrl}}/products/blus-parang-sogan
+
+### 5. Produk tidak ada → 404 (NotFoundException)
+GET {{baseUrl}}/products/tidak-ada
+
+### 6. CREATE produk baru (stok opsional, default 10)
+# @name createProduct
+POST {{baseUrl}}/products
+Content-Type: {{json}}
+
+{
+  "name": "Blus Batik Doby Uji Coba: Biru Langit",
+  "group": "Blus Batik Doby Ritsleting Belakang",
+  "motifSubtitle": "Biru Langit · Motif Uji",
+  "price": 299000,
+  "stock": 8,
+  "status": "PUBLISHED",
+  "image": "/images/blus/blus-mega-mendung.webp",
+  "description": "Produk uji untuk verifikasi CRUD dengan PostgreSQL."
+}
+
+@createdId = {{createProduct.response.body.id}}
+
+### 7. Nama kembar di grup yang sama → 409 (ConflictException)
+POST {{baseUrl}}/products
+Content-Type: {{json}}
+
+{
+  "name": "blus batik doby uji coba: biru langit",
+  "group": "Blus Batik Doby Ritsleting Belakang",
+  "motifSubtitle": "Duplikat",
+  "price": 299000,
+  "image": "/images/blus/blus-mega-mendung.webp"
+}
+
+### 8. Validasi DTO gagal → 400 (harga < 50.000, grup salah)
+POST {{baseUrl}}/products
+Content-Type: {{json}}
+
+{
+  "name": "Ab",
+  "group": "Kaos",
+  "motifSubtitle": "x",
+  "price": 1000,
+  "image": "foto.jpg"
+}
+
+### 9. UPDATE produk
+PATCH {{baseUrl}}/products/{{createdId}}
+Content-Type: {{json}}
+
+{ "price": 289000, "costPrice": 180000 }
+
+### 10. Rekomendasi ke-6 → 409 (maksimal 5)
+PATCH {{baseUrl}}/products/{{createdId}}
+Content-Type: {{json}}
+
+{ "isRecommended": true }
+
+### 11. Alokasikan stok ke ukuran (wajib sebelum bisa dipesan)
+PATCH {{baseUrl}}/products/blus-parang-sogan/allocate
+Content-Type: {{json}}
+
+{ "allocations": { "S": 1, "M": 4, "L": 3, "XL": 2 } }
+
+### 12. Alokasi melebihi sisa → 409
+PATCH {{baseUrl}}/products/blus-parang-sogan/allocate
+Content-Type: {{json}}
+
+{ "allocations": { "XXL": 99 } }
+
+### 13. Produk terkait (grup sama didahulukan)
+GET {{baseUrl}}/products/tunik-parang-rusak/related?limit=4
+
+### 14. Statistik katalog (groupBy, aggregate, count, JOIN)
+GET {{baseUrl}}/products/stats
+
+############################################################
+# PESANAN — transaksi database
+############################################################
+
+### 15. CREATE pesanan (harga dihitung server, stok per ukuran dikurangi)
+# @name createOrder
+POST {{baseUrl}}/orders
+Content-Type: {{json}}
+
+{
+  "recipientName": "Siti Aminah",
+  "phone": "081234567890",
+  "address": "Jl. Melati No. 5, Kel. Kebon Kacang, Tanah Abang, Jakarta Pusat 10240",
+  "shippingServiceId": "jne-reg",
+  "paymentMethod": "QRIS",
+  "note": "Tolong dibungkus rapi",
+  "items": [
+    { "variantId": "blus-parang-sogan", "size": "M", "quantity": 2 },
+    { "variantId": "blus-parang-sogan", "size": "L", "quantity": 1 }
+  ]
+}
+
+@orderId = {{createOrder.response.body.id}}
+
+### 16. Stok ukuran tidak cukup → 409 (tidak ada stok yang berubah)
+POST {{baseUrl}}/orders
+Content-Type: {{json}}
+
+{
+  "recipientName": "Siti Aminah",
+  "address": "Jl. Melati No. 5, Jakarta Pusat",
+  "shippingServiceId": "jne-yes",
+  "items": [{ "variantId": "blus-parang-sogan", "size": "XXL", "quantity": 1 }]
+}
+
+### 17. READ semua pesanan
+GET {{baseUrl}}/orders
+
+### 18. READ pesanan berstatus BARU
+GET {{baseUrl}}/orders?status=BARU
+
+### 19. READ satu pesanan
+GET {{baseUrl}}/orders/{{orderId}}
+
+### 20. Lompat status BARU → SELESAI → 409
+PATCH {{baseUrl}}/orders/{{orderId}}/status
+Content-Type: {{json}}
+
+{ "status": "SELESAI" }
+
+### 21. Proses pesanan
+PATCH {{baseUrl}}/orders/{{orderId}}/status
+Content-Type: {{json}}
+
+{ "status": "DIPROSES", "reason": "Pembayaran QRIS diterima" }
+
+### 22. Kirim pesanan
+PATCH {{baseUrl}}/orders/{{orderId}}/status
+Content-Type: {{json}}
+
+{ "status": "DIKIRIM", "reason": "Resi JNE: CGK1234567890" }
+
+### 23. Selesaikan pesanan (masuk omzet)
+PATCH {{baseUrl}}/orders/{{orderId}}/status
+Content-Type: {{json}}
+
+{ "status": "SELESAI" }
+
+### 24. Statistik pesanan untuk dashboard (omzet, unit terjual)
+GET {{baseUrl}}/orders/stats
+
+############################################################
+# RIWAYAT STOK
+############################################################
+
+### 25. Riwayat stok satu produk
+GET {{baseUrl}}/stock-movements?variantId=blus-parang-sogan
+
+### 26. Riwayat penjualan saja
+GET {{baseUrl}}/stock-movements?reason=PENJUALAN
+
+############################################################
+# DELETE
+############################################################
+
+### 27. DELETE produk
+DELETE {{baseUrl}}/products/{{createdId}}
+
+### 28. Pastikan sudah terhapus → 404
+GET {{baseUrl}}/products/{{createdId}}
+
+### 29. Stop server (Ctrl+C), nyalakan lagi, lalu jalankan ini:
+###     pesanan & perubahan stok masih ada → bukti data tersimpan permanen
+GET {{baseUrl}}/orders/{{orderId}}

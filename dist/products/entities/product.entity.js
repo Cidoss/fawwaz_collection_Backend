@@ -9,6 +9,9 @@ export const PRODUCT_STATUSES = [
     'HIDDEN',
     'ARCHIVED',
 ];
+export const DEFAULT_PRODUCT_STOCK = 10;
+export const DEFAULT_LOW_STOCK_THRESHOLD = 3;
+export const MAX_RECOMMENDED_PRODUCTS = 5;
 export const PRODUCT_SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
 export class Product {
     id;
@@ -16,6 +19,7 @@ export class Product {
     group;
     motifSubtitle;
     price;
+    costPrice;
     stock;
     isRecommended;
     status;

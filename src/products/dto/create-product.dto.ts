@@ -3,6 +3,7 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  Max,
   IsString,
   Matches,
   Min,
@@ -36,11 +37,25 @@ export class CreateProductDto {
 
   @IsInt({ message: 'Harga harus berupa bilangan bulat.' })
   @Min(50000, { message: 'Harga minimal Rp 50.000.' })
+  @Max(100000000, { message: 'Harga maksimal Rp 100.000.000.' })
   price: number;
 
+  @IsOptional()
+  @IsInt({ message: 'Harga modal harus berupa bilangan bulat.' })
+  @Min(0, { message: 'Harga modal tidak boleh negatif.' })
+  costPrice?: number | null;
+
+  /** Opsional, default 10 (form tambah produk di frontend tidak mengirim stok). */
+  @IsOptional()
   @IsInt({ message: 'Stok harus berupa bilangan bulat.' })
   @Min(0, { message: 'Stok tidak boleh negatif.' })
-  stock: number;
+  @Max(100000, { message: 'Stok maksimal 100.000.' })
+  stock?: number;
+
+  @IsOptional()
+  @IsInt({ message: 'Batas stok menipis harus berupa bilangan bulat.' })
+  @Min(0, { message: 'Batas stok menipis tidak boleh negatif.' })
+  lowStockThreshold?: number;
 
   @IsOptional()
   @IsBoolean({ message: 'isRecommended harus berupa boolean.' })

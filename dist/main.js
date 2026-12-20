@@ -1,17 +1,14 @@
-import { ValidationPipe } from '@nestjs/common';
+import { existsSync } from 'node:fs';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
+import { configureApp } from './app.setup.js';
 async function bootstrap() {
+    if (existsSync('.env')) {
+        process.loadEnvFile('.env');
+    }
     const app = await NestFactory.create(AppModule);
-    app.enableCors({
-        origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
-    });
-    app.useGlobalPipes(new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-    }));
-    await app.listen(3001, '127.0.0.1');
+    configureApp(app);
+    await app.listen(Number(process.env.PORT || 3001), process.env.HOST || '127.0.0.1');
 }
-bootstrap();
+void bootstrap();
 //# sourceMappingURL=main.js.map

@@ -4,7 +4,9 @@ export declare class CreateProductDto {
     group: ProductGroup;
     motifSubtitle: string;
     price: number;
-    stock: number;
+    costPrice?: number | null;
+    stock?: number;
+    lowStockThreshold?: number;
     isRecommended?: boolean;
     status?: ProductStatus;
     image: string;

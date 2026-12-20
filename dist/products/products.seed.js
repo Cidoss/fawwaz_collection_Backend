@@ -1,18 +1,17 @@
-const NOW = new Date().toISOString();
+import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_PRODUCT_STOCK, } from './entities/product.entity.js';
 const createSeedItem = (item) => ({
     ...item,
-    stock: 10,
+    stock: DEFAULT_PRODUCT_STOCK,
+    costPrice: null,
     status: 'PUBLISHED',
     skuStock: { S: 0, M: 0, L: 0, XL: 0, XXL: 0 },
-    unallocated: 10,
-    lowStockThreshold: 3,
-    createdAt: NOW,
-    updatedAt: NOW,
+    unallocated: DEFAULT_PRODUCT_STOCK,
+    lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
 });
 export const INITIAL_PRODUCTS_SEED = [
     createSeedItem({
         id: 'blus-parang-sogan',
-        name: 'Blus Batik Doby Parang Sogan — Cokelat Klasik',
+        name: 'Blus Batik Doby Parang Sogan: Cokelat Klasik',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Cokelat Klasik · Parang Sogan',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -26,7 +25,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-sekar-jagad',
-        name: 'Blus Batik Doby Sekar Jagad — Terakota',
+        name: 'Blus Batik Doby Sekar Jagad: Terakota',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Terakota · Bunga & geometris',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -40,7 +39,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-truntum-hitam',
-        name: 'Blus Batik Doby Truntum — Hitam Emas',
+        name: 'Blus Batik Doby Truntum: Hitam Emas',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Hitam Emas · Truntum klasik',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -54,7 +53,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-kawung-marun',
-        name: 'Blus Batik Doby Kawung — Marun',
+        name: 'Blus Batik Doby Kawung: Marun',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Marun · Kawung & sulur',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -68,7 +67,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-mega-mendung',
-        name: 'Blus Batik Doby Mega Mendung — Biru Indigo',
+        name: 'Blus Batik Doby Mega Mendung: Biru Indigo',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Biru Indigo · Mega Mendung',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -82,7 +81,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-sidomukti-olive',
-        name: 'Blus Batik Doby Sidomukti — Hijau Olive',
+        name: 'Blus Batik Doby Sidomukti: Hijau Olive',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Hijau Olive · Sidomukti',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -96,7 +95,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'blus-lereng-krem',
-        name: 'Blus Batik Doby Lereng — Krem Gading',
+        name: 'Blus Batik Doby Lereng: Krem Gading',
         shortTitle: 'Blus Batik Doby Ritsleting Belakang',
         motifSubtitle: 'Krem Gading · Bunga hitam-cokelat',
         group: 'Blus Batik Doby Ritsleting Belakang',
@@ -110,7 +109,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-parang-rusak',
-        name: 'Tunik Kombinasi Doby & Toyobo Parang Rusak — Mocca',
+        name: 'Tunik Kombinasi Doby & Toyobo Parang Rusak: Mocca',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Mocca · Parang Rusak',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -124,7 +123,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-buketan-sage',
-        name: 'Tunik Kombinasi Doby & Toyobo Buketan — Sage Green',
+        name: 'Tunik Kombinasi Doby & Toyobo Buketan: Sage Green',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Sage Green · Bunga & daun toska',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -138,7 +137,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-ceplok-navy',
-        name: 'Tunik Kombinasi Doby & Toyobo Ceplok — Navy',
+        name: 'Tunik Kombinasi Doby & Toyobo Ceplok: Navy',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Navy · Bunga & daun',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -152,7 +151,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-tambal-bata',
-        name: 'Tunik Kombinasi Doby & Toyobo Tambal — Bata Terakota',
+        name: 'Tunik Kombinasi Doby & Toyobo Tambal: Bata Terakota',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Bata Terakota · Floral & daun',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -166,7 +165,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-nitik-abu',
-        name: 'Tunik Kombinasi Doby & Toyobo Nitik — Abu Batu',
+        name: 'Tunik Kombinasi Doby & Toyobo Nitik: Abu Batu',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Abu Batu · Nitik klasik',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -180,7 +179,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'tunik-wahyu-tumurun',
-        name: 'Tunik Kombinasi Doby & Toyobo Wahyu Tumurun — Hitam Sogan',
+        name: 'Tunik Kombinasi Doby & Toyobo Wahyu Tumurun: Hitam Sogan',
         shortTitle: 'Tunik Kombinasi Batik Doby dan Toyobo',
         motifSubtitle: 'Hitam Sogan · Patchwork',
         group: 'Tunik Kombinasi Batik Doby dan Toyobo',
@@ -194,7 +193,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'kemeja-sidoasih-taupe',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Sidoasih — Taupe',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Sidoasih: Taupe',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Taupe · Geometris & bunga',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
@@ -203,12 +202,12 @@ export const INITIAL_PRODUCTS_SEED = [
         price: 245000,
         isRecommended: false,
         description: 'Kemeja batik modern dengan aksen kerah rempel feminin nuansa taupe hangat, cocok untuk busana kerja maupun acara semi-formal.',
-        image: '/images/kombinasi/kemeja-sidoasih-taupe.webp',
-        modelImage: '/images/kombinasi/kemeja-sidoasih-taupe-model.webp',
+        image: '/images/kombinasi/kemeja-sidoasih-Taupe.webp',
+        modelImage: '/images/kombinasi/kemeja-sidoasih-Taupe-model.webp',
     }),
     createSeedItem({
         id: 'kemeja-pamiluto-kopi',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Pamiluto — Cokelat Kopi',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Pamiluto: Cokelat Kopi',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Cokelat Kopi · Ornamen geometris',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
@@ -222,7 +221,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'kemeja-udan-liris',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Udan Liris — Biru Langit',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Udan Liris: Biru Langit',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Biru Langit · Bunga & daun',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
@@ -236,7 +235,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'kemeja-gringsing-kunyit',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Gringsing — Kuning Kunyit',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Gringsing: Kuning Kunyit',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Kuning Kunyit · Bunga warna-warni',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
@@ -250,7 +249,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'kemeja-sawunggaling-bata',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Sawunggaling — Merah Bata',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Sawunggaling: Merah Bata',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Merah Bata · Bunga & daun',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
@@ -264,7 +263,7 @@ export const INITIAL_PRODUCTS_SEED = [
     }),
     createSeedItem({
         id: 'kemeja-semen-rama',
-        name: 'Kemeja Batik Kombinasi Kerah Rempel Semen Rama — Hijau Botol',
+        name: 'Kemeja Batik Kombinasi Kerah Rempel Semen Rama: Hijau Botol',
         shortTitle: 'Kemeja Batik Kombinasi Kerah Rempel',
         motifSubtitle: 'Hijau Botol · Bunga warna-warni',
         group: 'Kemeja Batik Kombinasi Kerah Rempel',
