@@ -8,10 +8,7 @@ import {
 import { type Response } from 'express';
 import { Prisma } from '../generated/prisma/client.js';
 
-/**
- * Menerjemahkan error Prisma yang lolos dari service menjadi respons HTTP yang jelas,
- * tanpa membocorkan detail database ke client.
- */
+/** ubah error prisma jadi respons http, detail database gak dibocorin */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(PrismaExceptionFilter.name);

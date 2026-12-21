@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseEnumPipe,
@@ -19,41 +20,68 @@ import {
   PRODUCT_STATUSES,
   type ProductStatus,
 } from './entities/product.entity.js';
+import { Public } from '../auth/decorators/public.decorator.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import { type AuthUser } from '../auth/auth.types.js';
 
 const PRODUCT_STATUS_ENUM = Object.fromEntries(
   PRODUCT_STATUSES.map((s) => [s, s]),
 );
 
+// katalog publik, kelola produk staf, hapus & harga modal khusus OWNER
 @Controller('products')
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
-  @Post() // POST /products
-  create(@Body() createProductDto: CreateProductDto) {
-    return this.productsService.create(createProductDto);
+  /** harga modal cuma boleh diisi OWNER */
+  private assertCostPriceAccess(user: AuthUser, costPrice: unknown) {
+    if (costPrice !== undefined && user.role !== 'OWNER') {
+      throw new ForbiddenException(
+        'Hanya Owner yang dapat mengatur harga modal.',
+      );
+    }
   }
 
-  @Get() // GET /products
+  @Post() // POST /products (staf)
+  @Roles('OWNER', 'ADMIN')
+  async create(
+    @Body() createProductDto: CreateProductDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    this.assertCostPriceAccess(user, createProductDto.costPrice);
+    const product = await this.productsService.create(createProductDto);
+    return this.productsService.toView(product, user.role);
+  }
+
+  @Public()
+  @Get() // GET /products (tamu cuma lihat PUBLISHED)
   findAll(
     @Query('status', new ParseEnumPipe(PRODUCT_STATUS_ENUM, { optional: true }))
-    status?: ProductStatus,
+    status: ProductStatus | undefined,
+    @CurrentUser() user?: AuthUser,
   ) {
-    return this.productsService.findAll(status);
+    return this.productsService.findVisible(user?.role, status);
   }
 
-  @Get('stats') // GET /products/stats
+  // taruh di atas ':id', kalau gak 'stats' kebaca sebagai id
+  @Get('stats') // GET /products/stats (staf)
+  @Roles('OWNER', 'ADMIN')
   getStats() {
     return this.productsService.getStats();
   }
 
+  @Public()
   @Get(':id') // GET /products/blus-parang-sogan
-  findOne(@Param('id') id: string) {
-    return this.productsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user?: AuthUser) {
+    return this.productsService.findOneVisible(id, user?.role);
   }
 
-  @Get(':id/related')
+  @Public()
+  @Get(':id/related') // GET /products/blus-parang-sogan/related?limit=4
   findRelated(
     @Param('id') id: string,
+    // pakai ParseIntPipe biar 'abc' ditolak, bukan diganti default
     @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
   ) {
     const size = limit ?? 4;
@@ -63,20 +91,35 @@ export class ProductsController {
     return this.productsService.findRelated(id, size);
   }
 
-  @Patch(':id') // PATCH /products/blus-parang-sogan
-  update(@Param('id') id: string, @Body() updateProductDto: UpdateProductDto) {
-    return this.productsService.update(id, updateProductDto);
+  @Patch(':id') // PATCH /products/:id (staf)
+  @Roles('OWNER', 'ADMIN')
+  async update(
+    @Param('id') id: string,
+    @Body() updateProductDto: UpdateProductDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    this.assertCostPriceAccess(user, updateProductDto.costPrice);
+    const product = await this.productsService.update(id, updateProductDto);
+    return this.productsService.toView(product, user.role);
   }
 
-  @Patch(':id/allocate') // PATCH /products/blus-parang-sogan/allocate
-  allocateStock(
+  @Patch(':id/allocate') // PATCH /products/:id/allocate (staf)
+  @Roles('OWNER', 'ADMIN')
+  async allocateStock(
     @Param('id') id: string,
     @Body() allocateStockDto: AllocateStockDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.productsService.allocateStock(id, allocateStockDto);
+    const product = await this.productsService.allocateStock(
+      id,
+      allocateStockDto,
+      user.name,
+    );
+    return this.productsService.toView(product, user.role);
   }
 
-  @Delete(':id') // DELETE /products/blus-parang-sogan
+  @Delete(':id') // DELETE /products/:id (khusus OWNER)
+  @Roles('OWNER')
   remove(@Param('id') id: string) {
     return this.productsService.remove(id);
   }

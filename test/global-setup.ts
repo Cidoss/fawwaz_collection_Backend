@@ -1,11 +1,7 @@
 import { execSync } from 'node:child_process';
 import pg from 'pg';
 
-/**
- * Dijalankan sekali sebelum semua test e2e:
- * 1. membuat database test bila belum ada,
- * 2. menerapkan migrasi Prisma ke database test.
- */
+// bikin database test kalau belum ada, lalu jalankan migrasi
 export default async function setup() {
   const testUrl = new URL(process.env.DATABASE_URL!);
   const dbName = testUrl.pathname.replace(/^\//, '');

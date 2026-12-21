@@ -16,15 +16,11 @@ export interface MovementInput {
   actorName?: string;
 }
 
-/** Riwayat perubahan stok per ukuran (bentuk sama dengan stockMovements di frontend). */
 @Injectable()
 export class StockMovementsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * Dipanggil di dalam transaksi yang sama dengan perubahan stok,
-   * sehingga riwayat dan stok selalu konsisten (keduanya tersimpan atau keduanya batal).
-   */
+  /** dipanggil di transaksi yang sama, jadi riwayat & stok selalu sinkron */
   record(tx: Prisma.TransactionClient, input: MovementInput) {
     return tx.stockMovement.create({
       data: {
@@ -40,7 +36,7 @@ export class StockMovementsService {
     });
   }
 
-  /** Terbaru di atas. */
+  // terbaru di atas
   findAll(filter: { variantId?: string; reason?: StockMovementReason } = {}) {
     return this.prisma.stockMovement.findMany({
       where: { variantId: filter.variantId, reason: filter.reason },

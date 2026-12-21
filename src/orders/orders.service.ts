@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ProductsService } from '../products/products.service.js';
 import { type Prisma } from '../generated/prisma/client.js';
+import { isStaff, type AuthUser } from '../auth/auth.types.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto.js';
 import {
@@ -21,9 +23,9 @@ import {
   transitionError,
 } from './order.utils.js';
 
-/** Field yang dikirim ke client (tanpa id internal tabel item/riwayat). */
 const orderSelect = {
   id: true,
+  customerId: true,
   recipientName: true,
   phone: true,
   address: true,
@@ -62,12 +64,8 @@ export class OrdersService {
     private readonly productsService: ProductsService,
   ) {}
 
-  /**
-   * Membuat pesanan dalam SATU transaksi database:
-   * ambil nomor pesanan → cek & kurangi stok → simpan pesanan + item + riwayat status.
-   * Jika satu langkah gagal (misalnya stok kurang), semuanya dibatalkan.
-   */
-  async create(dto: CreateOrderDto): Promise<Order> {
+  // semua dalam satu transaksi, kalau stok kurang semuanya batal
+  async create(dto: CreateOrderDto, customer: AuthUser): Promise<Order> {
     const shipping = SHIPPING_SERVICES.find(
       (s) => s.id === dto.shippingServiceId,
     );
@@ -79,9 +77,7 @@ export class OrdersService {
       const now = new Date();
       const dayKey = jakartaDayKey(now);
 
-      // Nomor pesanan: upsert + increment berjalan atomik di PostgreSQL.
-      // Jika stok ternyata kurang, transaksi batal dan kenaikan nomor ikut dibatalkan,
-      // jadi tidak ada nomor pesanan yang terlewat.
+      // nomor ikut batal kalau transaksi gagal, jadi gak ada nomor yang loncat
       const counter = await tx.orderCounter.upsert({
         where: { date: dayKey },
         create: { date: dayKey, value: 1 },
@@ -92,10 +88,10 @@ export class OrdersService {
       const reserved = await this.productsService.reserveStock(tx, dto.items, {
         reason: 'PENJUALAN',
         reference: orderId,
+        actorName: customer.name,
       });
 
-      // Harga selalu diambil dari database, bukan dari client.
-      // Baris dengan varian + ukuran yang sama digabung.
+      // harga diambil dari database, bukan dari client
       const lines: Prisma.OrderItemCreateWithoutOrderInput[] = [];
       for (const line of dto.items) {
         const product = reserved.find((p) => p.id === line.variantId);
@@ -121,9 +117,21 @@ export class OrdersService {
       const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
       const discount = 0;
 
+      // barang yang udah dipesan dihapus dari keranjang
+      await tx.cartItem.deleteMany({
+        where: {
+          userId: customer.sub,
+          OR: lines.map((line) => ({
+            productId: line.variantId,
+            size: line.size,
+          })),
+        },
+      });
+
       return tx.order.create({
         data: {
           id: orderId,
+          customerId: customer.sub,
           recipientName: dto.recipientName,
           phone: dto.phone ?? null,
           address: dto.address,
@@ -146,33 +154,55 @@ export class OrdersService {
     });
   }
 
-  findAll(status?: OrderStatus): Promise<Order[]> {
+  /** staf lihat semua, pelanggan cuma pesanannya sendiri */
+  findAllFor(viewer: AuthUser, status?: OrderStatus): Promise<Order[]> {
+    return this.findAll(status, isStaff(viewer.role) ? undefined : viewer.sub);
+  }
+
+  findAll(status?: OrderStatus, customerId?: string): Promise<Order[]> {
     return this.prisma.order.findMany({
-      where: { status },
+      where: { status, customerId },
       select: orderSelect,
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async findOne(id: string): Promise<Order> {
+  async findOne(id: string, viewer?: AuthUser): Promise<Order> {
     const order = await this.prisma.order.findUnique({
       where: { id },
       select: orderSelect,
     });
-    if (!order) {
+    // pesanan orang lain dianggap gak ada
+    const forbidden =
+      viewer && !isStaff(viewer.role) && order?.customerId !== viewer.sub;
+    if (!order || forbidden) {
       throw new NotFoundException(`Pesanan ${id} tidak ditemukan.`);
     }
     return order;
   }
 
-  async updateStatus(id: string, dto: UpdateOrderStatusDto): Promise<Order> {
+  /** pelanggan cuma bisa batalin pesanan sendiri yang masih BARU */
+  async updateStatus(
+    id: string,
+    dto: UpdateOrderStatusDto,
+    actor: AuthUser,
+  ): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.order.findUnique({
         where: { id },
-        select: { status: true, items: true },
+        select: { status: true, items: true, customerId: true },
       });
-      if (!current) {
+      const isOwnOrder = current?.customerId === actor.sub;
+      if (!current || (!isStaff(actor.role) && !isOwnOrder)) {
         throw new NotFoundException(`Pesanan ${id} tidak ditemukan.`);
+      }
+      if (
+        !isStaff(actor.role) &&
+        (dto.status !== 'DIBATALKAN' || current.status !== 'BARU')
+      ) {
+        throw new ForbiddenException(
+          'Pelanggan hanya dapat membatalkan pesanan yang masih berstatus BARU.',
+        );
       }
 
       const error = transitionError(current.status, dto.status);
@@ -180,8 +210,7 @@ export class OrdersService {
         throw new ConflictException(error);
       }
 
-      // Update bersyarat: gagal bila status sudah diubah orang lain di saat yang sama,
-      // sehingga stok tidak dikembalikan dua kali.
+      // update bersyarat biar stok gak balik dua kali
       const { count } = await tx.order.updateMany({
         where: { id, status: current.status },
         data: { status: dto.status },
@@ -196,6 +225,7 @@ export class OrdersService {
         await this.productsService.releaseStock(tx, current.items, {
           reason: 'PEMBATALAN',
           reference: id,
+          actorName: actor.name,
         });
       }
 
@@ -211,10 +241,7 @@ export class OrdersService {
     });
   }
 
-  /**
-   * Statistik untuk kartu dashboard admin (adminDashboardPage.jsx):
-   * omzet & unit terjual dari pesanan SELESAI, jumlah pesanan per status.
-   */
+  /** statistik dashboard: omzet & unit dari pesanan SELESAI */
   async getStats() {
     const [byStatus, completed, unitsSold] = await Promise.all([
       this.prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
@@ -243,7 +270,7 @@ export class OrdersService {
       byStatus: statusCount,
       newOrders: statusCount.BARU,
       completedOrders: completed._count._all,
-      /** Omzet produk = subtotal - diskon (tanpa ongkir), sama dengan rumus di frontend. */
+      // omzet = subtotal - diskon (tanpa ongkir)
       productRevenue: subtotal - discount,
       grossRevenue: completed._sum.grandTotal ?? 0,
       unitsSold: unitsSold._sum.quantity ?? 0,

@@ -1,7 +1,6 @@
 import { INITIAL_PRODUCTS_SEED } from './products.seed.js';
 import { PRODUCT_GROUPS } from './entities/product.entity.js';
 
-// Menjaga kontrak data seed agar tetap sama dengan INITIAL_CATALOG di frontend
 describe('INITIAL_PRODUCTS_SEED (kontrak dengan frontend)', () => {
   it('berisi 19 varian dengan id unik', () => {
     const ids = INITIAL_PRODUCTS_SEED.map((p) => p.id);

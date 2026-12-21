@@ -1,13 +1,11 @@
 import { type PrismaClient } from '../generated/prisma/client.js';
 import { PRODUCT_SIZES } from '../products/entities/product.entity.js';
 import { INITIAL_PRODUCTS_SEED } from '../products/products.seed.js';
+import { hashPassword } from '../auth/password.util.js';
 
-/**
- * Mengisi 19 produk awal. Aman dijalankan berulang kali:
- * produk yang sudah ada TIDAK ditimpa (perubahan dari admin tetap aman).
- */
+/** isi 19 produk awal, produk yang sudah ada gak ditimpa */
 export async function seedDatabase(prisma: PrismaClient): Promise<number> {
-  // createdAt dibuat berurutan agar urutan katalog sama dengan frontend
+  // createdAt dibuat berurutan biar urutan katalognya pas
   const base = new Date('2026-01-01T00:00:00.000Z').getTime();
   let created = 0;
 
@@ -33,5 +31,37 @@ export async function seedDatabase(prisma: PrismaClient): Promise<number> {
     });
     created += 1;
   }
+  await seedStaffAccounts(prisma);
   return created;
+}
+
+/** bikin akun owner & admin, password dari .env lalu di-hash (akun lama gak diubah) */
+export async function seedStaffAccounts(prisma: PrismaClient): Promise<void> {
+  const accounts = [
+    {
+      username: 'owner',
+      name: 'Pemilik Fawwaz Collection',
+      gmail: 'owner.fawwaz@gmail.com',
+      role: 'OWNER' as const,
+      password: process.env.OWNER_PASSWORD || 'owner123',
+    },
+    {
+      username: 'admin',
+      name: 'Staf Operasional',
+      gmail: 'admin.fawwaz@gmail.com',
+      role: 'ADMIN' as const,
+      password: process.env.ADMIN_PASSWORD || 'admin123',
+    },
+  ];
+
+  for (const { password, ...account } of accounts) {
+    const exists = await prisma.user.findUnique({
+      where: { username: account.username },
+      select: { id: true },
+    });
+    if (exists) continue;
+    await prisma.user.create({
+      data: { ...account, passwordHash: await hashPassword(password) },
+    });
+  }
 }

@@ -12,7 +12,6 @@ export interface ApiStatus {
 export class AppService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Cek cepat bahwa server dan database berjalan. */
   async getStatus(): Promise<ApiStatus> {
     let database: ApiStatus['database'] = 'connected';
     try {

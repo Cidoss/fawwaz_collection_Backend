@@ -1,11 +1,6 @@
 import { type ProductSize } from '../../products/entities/product.entity.js';
 
-/**
- * Alur status pesanan:
- * BARU → DIPROSES → DIKIRIM → SELESAI
- * BARU / DIPROSES → DIBATALKAN (stok dikembalikan)
- * Nilai 'BARU' dan 'SELESAI' dibaca oleh dashboard admin di frontend.
- */
+// alur: BARU > DIPROSES > DIKIRIM > SELESAI, BARU/DIPROSES bisa DIBATALKAN (stok balik)
 export const ORDER_STATUSES = [
   'BARU',
   'DIPROSES',
@@ -26,7 +21,6 @@ export const ORDER_STATUS_TRANSITIONS: Record<
   DIBATALKAN: [],
 };
 
-/** Sama dengan JNE_SERVICES di frontend (src/data/StoreContent.js). */
 export const SHIPPING_SERVICES = [
   { id: 'jne-reg', label: 'JNE REG (Reguler)', fee: 18000 },
   { id: 'jne-yes', label: 'JNE YES (Yakin Esok Sampai)', fee: 32000 },
@@ -39,7 +33,7 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export class OrderItem {
   variantId: string;
-  /** Nama dan harga disalin saat pesanan dibuat agar riwayat tidak berubah bila produk diedit. */
+  /** nama & harga disalin biar riwayat gak berubah kalau produk diedit */
   productName: string;
   size: ProductSize;
   quantity: number;
@@ -53,9 +47,9 @@ export class OrderStatusChange {
   reason: string;
 }
 
-/** Bentuk pesanan yang dikirim ke client (kontrak dengan frontend). */
 export class Order {
   id: string;
+  customerId: string | null;
   recipientName: string;
   phone: string | null;
   address: string;

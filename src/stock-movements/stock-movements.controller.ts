@@ -1,8 +1,10 @@
 import { Controller, Get, ParseEnumPipe, Query } from '@nestjs/common';
 import { StockMovementsService } from './stock-movements.service.js';
 import { StockMovementReason } from '../generated/prisma/enums.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
 
 @Controller('stock-movements')
+@Roles('OWNER', 'ADMIN')
 export class StockMovementsController {
   constructor(private readonly stockMovementsService: StockMovementsService) {}
 

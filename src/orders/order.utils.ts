@@ -7,17 +7,17 @@ const jakartaDate = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Jakarta',
 });
 
-/** Tanggal WIB dalam format YYYYMMDD, dipakai sebagai kunci penomoran harian. */
+/** tanggal WIB format YYYYMMDD */
 export function jakartaDayKey(date: Date): string {
   return jakartaDate.format(date).replaceAll('-', '');
 }
 
-/** Contoh: formatOrderId('20261220', 7) → "ORD-20261220-0007". */
+// contoh: formatOrderId('20261220', 7) = ORD-20261220-0007
 export function formatOrderId(dayKey: string, sequence: number): string {
   return `ORD-${dayKey}-${String(sequence).padStart(4, '0')}`;
 }
 
-/** Pesan error bila perpindahan status tidak diizinkan, atau null bila boleh. */
+/** null kalau status boleh dipindah */
 export function transitionError(
   from: OrderStatus,
   to: OrderStatus,
