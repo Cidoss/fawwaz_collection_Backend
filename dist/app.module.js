@@ -17,6 +17,7 @@ import { OrdersModule } from './orders/orders.module.js';
 import { StockMovementsModule } from './stock-movements/stock-movements.module.js';
 import { CartModule } from './cart/cart.module.js';
 import { FavoritesModule } from './favorites/favorites.module.js';
+import { AiModule } from './ai/ai.module.js';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
 let AppModule = class AppModule {
 };
@@ -35,6 +36,7 @@ AppModule = __decorate([
             StockMovementsModule,
             CartModule,
             FavoritesModule,
+            AiModule,
         ],
         controllers: [AppController],
         providers: [

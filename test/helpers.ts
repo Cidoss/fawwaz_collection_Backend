@@ -7,10 +7,15 @@ import { configureApp } from '../src/app.setup.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { seedDatabase } from '../src/prisma/seed-database.js';
 
-export async function createTestApp(): Promise<INestApplication<App>> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+/** overrides dipakai buat ganti provider, misalnya GroqClient tiruan */
+export async function createTestApp(
+  overrides: { provide: unknown; useValue: unknown }[] = [],
+): Promise<INestApplication<App>> {
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  for (const item of overrides) {
+    builder = builder.overrideProvider(item.provide).useValue(item.useValue);
+  }
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
@@ -22,7 +27,8 @@ export async function resetDatabase(app: INestApplication) {
   const prisma = app.get(PrismaService);
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE "cart_items", "favorites", "order_status_changes", "order_items", "orders",
-      "order_counters", "stock_movements", "product_size_stocks", "products", "users"
+      "order_counters", "stock_movements", "product_size_stocks", "products", "users",
+      "ai_recommendations"
     RESTART IDENTITY CASCADE
   `);
   await seedDatabase(prisma);
