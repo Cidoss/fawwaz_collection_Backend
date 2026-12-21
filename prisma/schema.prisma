@@ -226,3 +226,34 @@ model Favorite {
   @@id([userId, productId])
   @@map("favorites")
 }
+
+enum AiRecommendationStatus {
+  MENUNGGU
+  DISETUJUI
+  DITOLAK
+}
+
+enum AiRecommendationSource {
+  AI
+  FALLBACK
+}
+
+/// Usulan "Pilihan Toko" dari AI, baru berlaku setelah disetujui staf.
+model AiRecommendation {
+  id            String                 @id @default(uuid())
+  /// Tanggal WIB format YYYYMMDD.
+  dayKey        String
+  /// Arahan tren dari admin/owner.
+  brief         String                 @db.Text
+  /// Hasil normalize(): [{ productId, reason }].
+  items         Json
+  source        AiRecommendationSource
+  status        AiRecommendationStatus @default(MENUNGGU)
+  createdByName String
+  decidedByName String?
+  decidedAt     DateTime?
+  createdAt     DateTime               @default(now())
+
+  @@index([dayKey])
+  @@map("ai_recommendations")
+}

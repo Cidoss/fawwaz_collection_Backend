@@ -13,6 +13,7 @@ Fawwaz Collection adalah toko batik fisik di Lantai Dasar Blok H18 No. 3, Thamri
 - **Riwayat status pesanan** (`order_status_changes`): perubahan status dari Baru, Diproses, Dikirim, hingga Selesai atau Dibatalkan, beserta waktu dan keterangannya.
 - **Nomor urut pesanan** (`order_counters`): penomoran pesanan harian dengan format `ORD-YYYYMMDD-NNNN`.
 - **Riwayat stok** (`stock_movements`): catatan setiap perubahan stok karena alokasi, penjualan, atau pembatalan pesanan, beserta nama pengguna yang melakukannya.
+- **Usulan rekomendasi AI** (`ai_recommendations`): arahan tren dari admin, produk usulan AI beserta alasannya, status (menunggu, disetujui, ditolak), dan siapa yang memutuskan.
 
 ## Autentikasi & Keamanan
 
@@ -21,3 +22,12 @@ Fawwaz Collection adalah toko batik fisik di Lantai Dasar Blok H18 No. 3, Thamri
 - **Guard** menolak request tanpa token atau dengan token tidak valid (**401**), serta membatasi fitur berdasarkan role (**403**): pelanggan, admin, dan owner.
 - **Security header** dengan **helmet** dan **rate limiting** pada login (maksimal 5 percobaan per menit, lebih dari itu **429**).
 - Mitigasi **SQL Injection** lewat query terparameter Prisma, **XSS** lewat escaping otomatis React dan Content-Security-Policy, serta **CSRF** karena token dikirim lewat header, bukan cookie.
+
+## Integrasi AI (Groq)
+
+- **Rekomendasi Pilihan Toko** (`/ai/recommendations`, khusus owner & admin): admin menulis tren yang sedang dilihat, AI memilih maksimal 5 produk beserta alasan. Hasilnya disimpan sebagai **draf** dan baru mengubah Pilihan Toko di beranda setelah admin menekan **Setujui**.
+- **Pencari produk** (`/ai/product-finder`, semua akun yang login): pelanggan menulis tinggi, berat, dan selera. AI membaca profil dan memilih produk, sedangkan **ukuran dihitung backend** dari tabel ukuran toko, bukan ditebak AI. Pesan pelanggan tidak disimpan.
+- `GROQ_API_KEY` hanya ada di `.env` backend dan tidak pernah dikirim ke frontend.
+- Input divalidasi DTO, output model dicek ulang oleh `normalize()` (id produk harus ada dan terbit, teks dirapikan, angka dicek rentangnya, fallback bila tidak valid).
+- Kegagalan layanan AI dibalas **503** dengan pesan jelas, dan permintaan dibatasi per hari/per jam supaya kuota tidak habis.
+
