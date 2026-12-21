@@ -8,7 +8,7 @@ dist
 # Prisma Client hasil generate (dibuat ulang otomatis saat `npm install`)
 src/generated
 
-# Environment (berisi rahasia, jangan di-commit)
+# Environment 
 .env
 .env.*
 !.env.example
